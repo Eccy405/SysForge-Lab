@@ -8,6 +8,8 @@
 
 ## 1. Visión y Principios de Arquitectura
 
+> **REGLA PERMANENTE OBLIGATORIA:** PROHIBIDO sobrescribir o eliminar comandos existentes en el parser (`src/engine/terminalEngine.ts`, `src/engine/v4TerminalCommands.ts`) o en el catálogo de comandos rápidos (`src/data/terminalCommands.ts`); toda expansión futura solo puede AÑADIR comandos o categorías nuevas.
+
 SysForge Lab es una estación de ingeniería TI interactiva que simula de forma determinista un entorno corporativo completo en el navegador, sin backend ni dependencias nativas.
 
 ### Estética y Sistema de Diseño
@@ -179,3 +181,8 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
   - **58 Nuevos Tickets Modulares por Acto (43–100):** `src/data/ticketsAct4.ts` (43–54), `ticketsAct5.ts` (55–66), `ticketsAct6.ts` (67–78), `ticketsAct7.ts` (79–90) y `ticketsAct8.ts` (91–100, incluyendo **Operación Apocalipsis 100/100**).
   - **UX de 100 Tickets (`src/components/TicketCenterModule.tsx`):** Pestañas por Acto (I–VIII), filtros por estado y prioridad, buscador instantáneo, paginación limpia y escala de rangos hasta **Staff SRE & Principal Architect (100/100)**.
   - **Manual Técnico (18 Bloques + 57 Comandos en Bloque 8):** Agregados Bloques 14 al 18 y 10 fichas nuevas en Bloque 8, todo exportable a `.md`.
+- [x] **Refactorización v4.0.1 (Registro Centralizado de Comandos — Antirregresión):**
+  - Creado `src/data/terminalCommands.ts` como única fuente de verdad (Single Source of Truth) para todos los comandos rápidos (v1.0 a v4.0) y la salida de `help` / `help <categoria>`.
+  - Organizado en 8 categorías Linux (`sistema`, `servicios`, `seguridad`, `web`, `docker`, `storage`, `db`, `k8s`) y 2 categorías Windows (`red`, `sistema`).
+  - Actualizado `src/components/TerminalModule.tsx` con buscador compacto, chips de filtro por categoría y acordeones con scroll interno para que todos los comandos históricos y nuevos permanezcan siempre accesibles.
+  - Conectado `help [categoria]` en `src/engine/terminalEngine.ts` a `formatHelpOutput()` de `src/data/terminalCommands.ts`.

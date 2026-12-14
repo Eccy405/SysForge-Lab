@@ -12,6 +12,7 @@ import {
   testTcpConnection,
 } from './networkEngine';
 import { executeV4Command } from './v4TerminalCommands';
+import { formatHelpOutput } from '../data/terminalCommands';
 
 export interface CommandExecutionResult {
   output: string;
@@ -63,65 +64,9 @@ export function executeCommand(
   if (v4Result) return v4Result;
 
   if (cmd === 'help') {
-    if (isLinux) {
-      return {
-        status: 'info',
-        output: [
-          '=== SysForge Linux Shell (SRV-CORE / Debian 12) ===',
-          '  ip a | ip route                    Interfaces IPv4 y tabla de enrutamiento',
-          '  ss -tulnp                          Lista puertos TCP/UDP en escucha (servicios + Docker)',
-          '  ufw status | allow|deny <port/tcp> | delete <num>  Gestiona Firewall UFW',
-          '  docker ps [-a] | logs|start|restart <cont>         Contenedores Docker en SRV-CORE',
-          '  nginx -t | certbot renew | openssl x509 -noout -dates  Proxy Nginx & SSL/TLS',
-          '  crontab -l | chmod +x <script>     Tareas programadas Cron y permisos de scripts',
-          '  journalctl -u <servicio>           Logs detallados de unidades systemd',
-          '  curl -I <url>                      Inspecciona cabeceras HTTP/HTTPS y errores 502/SSL',
-          '  dig <dominio> [A|MX|CNAME|TXT]     Consulta avanzada de registros DNS',
-          '  systemctl status|start|stop|restart|reload <svc>   Controla servicios del servidor',
-          '  df -h                              Uso de disco por partición',
-          '  mdadm --detail /dev/md0            Inspecciona estado del arreglo RAID-1',
-          '  ls -lh /var/log | ls /backups      Lista logs o respaldos .tar.gz',
-          '  cat /etc/app/config.json           Muestra configuración del backend',
-          '  tar -xzf /backups/<archivo> -C /   Restaura un backup comprimido',
-          '  rm /var/log/app-rotated.log        Elimina log rotado que llena /var',
-          '  truncate -s 0 <archivo>            Vacía archivo a 0B sin borrar inodo',
-          '  top                                Muestra procesos activos en servidor',
-          '  tail -n 20 /var/log/syslog         Muestra últimas líneas de syslog',
-          '  chmod <modo> <archivo>             Cambia permisos (ej. chmod 600 /root/.ssh/id_rsa)',
-          '  ping <ip|dominio>                  Prueba conectividad ICMP',
-          '  nslookup <dominio>                 Consulta resolución DNS',
-          '  clear                              Limpia la consola',
-        ].join('\n'),
-      };
-    }
     return {
       status: 'info',
-      output: [
-        `=== SysForge Windows Terminal (${node.name} / Windows 11 Pro) ===`,
-        '  RED:',
-        '    ipconfig [/all | /release | /renew]  Gestión de adaptador IPv4',
-        '    ping <ip|dominio>                    Prueba conectividad ICMP',
-        '    tracert <destino>                    Traza ruta de saltos L3',
-        '    nslookup <dominio>                   Resolución de nombres DNS',
-        '    arp -a                               Tabla ARP de vecinos LAN',
-        '    netstat -ano                         Conexiones y puertos activos',
-        '    net use [Z: \\\\SRV-FILE\\Contabilidad] Mapeo de recursos SMB',
-        '    netsh winhttp show proxy             Consulta configuración de proxy HTTP',
-        '    telnet <ip> <puerto>                 Prueba apertura de puerto TCP (ej. 443, 3389, 22)',
-        '    tnc <ip> -port <puerto>              Test-NetConnection para puertos TCP',
-        '    ssh <usuario>@<ip>                   Conecta por SSH a SRV-CORE (puerto 22)',
-        '    dig <dominio> [A|MX|CNAME]           Consulta registros DNS avanzados',
-        '    curl <url>                           Prueba HTTP/HTTPS y proxy',
-        '  SISTEMA & ACTIVE DIRECTORY:',
-        '    net user [usuario]                   Consulta usuarios y estado en AD',
-        '    net stop|start <servicio>            Detiene o inicia un servicio (spooler, dhcp, dns, smb, postgresql)',
-        '    gpupdate /force                      Fuerza actualización de directivas GPO',
-        '    tasklist                             Lista procesos en ejecución',
-        '    taskkill /pid <id>                   Finaliza un proceso por PID',
-        '    sfc /scannow                         Verifica integridad de archivos de Windows',
-        '    systeminfo                           Resumen de hardware, OS y red',
-        '    clear / cls                          Limpia la consola',
-      ].join('\n'),
+      output: formatHelpOutput(isLinux ? 'linux' : 'windows', args[0]),
     };
   }
 

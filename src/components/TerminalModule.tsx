@@ -1,12 +1,19 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   CornerDownLeft,
   Monitor,
+  Search,
   Server,
   Terminal as TerminalIcon,
   Trash2,
 } from 'lucide-react';
 import { useLab } from '../context/LabContext';
+import {
+  LINUX_COMMAND_CATEGORIES,
+  WINDOWS_COMMAND_CATEGORIES,
+} from '../data/terminalCommands';
 import type { NodeId } from '../types/lab';
 
 const HOST_OPTIONS: { id: NodeId; label: string; osTag: string }[] = [
@@ -17,45 +24,14 @@ const HOST_OPTIONS: { id: NodeId; label: string; osTag: string }[] = [
   { id: 'srv-main', label: 'SRV-CORE (Linux)', osTag: 'LNX' },
 ];
 
-const WINDOWS_QUICK_CMDS = [
-  'ipconfig /all',
-  'ipconfig /release',
-  'ipconfig /renew',
-  'ping 8.8.8.8',
-  'nslookup intranet.sysforge.local',
-  'dig sysforge.local MX',
-  'telnet 192.168.10.10 443',
-  'telnet 192.168.10.102 3389',
-  'ssh admin@192.168.10.10',
-  'netstat -ano',
-  'net use Z: \\\\SRV-FILE\\Contabilidad',
-  'netsh winhttp show proxy',
-  'tasklist',
-];
-
-const LINUX_QUICK_CMDS = [
-  'ip route',
-  'ss -tulnp',
-  'ufw status',
-  'docker ps -a',
-  'docker logs worker-facturas',
-  'nginx -t',
-  'openssl x509 -noout -dates',
-  'certbot renew',
-  'systemctl reload nginx',
-  'crontab -l',
-  'chmod +x /usr/local/bin/backup.sh',
-  'curl -I https://api.sysforge.local',
-  'journalctl -u nginx',
-  'mdadm --detail /dev/md0',
-  'df -h',
-];
-
 export const TerminalModule: React.FC = () => {
   const { state, terminalHistory, setTerminalHostId, runTerminalCommand, clearTerminal } = useLab();
   const [input, setInput] = useState('');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [histIndex, setHistIndex] = useState<number>(-1);
+  const [quickSearch, setQuickSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const inputRef = useRef<HTMLInputElement>(null);
 
   const activeHost = state.nodes[state.terminalHostId];
@@ -63,6 +39,27 @@ export const TerminalModule: React.FC = () => {
   const promptText = isLinux
     ? 'root@srv-core:~#'
     : `PS C:\\Users\\${activeHost.assignedUser || 'admin'}>`;
+
+  const categories = isLinux ? LINUX_COMMAND_CATEGORIES : WINDOWS_COMMAND_CATEGORIES;
+  const totalCmdCount = categories.reduce((acc, c) => acc + c.commands.length, 0);
+
+  const filteredCategories = useMemo(() => {
+    const q = quickSearch.trim().toLowerCase();
+    return categories
+      .filter((c) => selectedCategory === 'ALL' || c.id === selectedCategory)
+      .map((cat) => ({
+        ...cat,
+        commands: q
+          ? cat.commands.filter(
+              (item) =>
+                item.cmd.toLowerCase().includes(q) ||
+                item.desc.toLowerCase().includes(q) ||
+                cat.title.toLowerCase().includes(q)
+            )
+          : cat.commands,
+      }))
+      .filter((cat) => cat.commands.length > 0);
+  }, [categories, quickSearch, selectedCategory]);
 
   const submitCommand = (raw: string) => {
     const trimmed = raw.trim();
@@ -97,16 +94,17 @@ export const TerminalModule: React.FC = () => {
     }
   };
 
-  const quickCommands = isLinux ? LINUX_QUICK_CMDS : WINDOWS_QUICK_CMDS;
+  const toggleCategoryCollapse = (catId: string) => {
+    setCollapsedCats((prev) => ({ ...prev, [catId]: !prev[catId] }));
+  };
 
-  // Orden de abajo hacia arriba: el contenedor usa flex-col-reverse con entradas invertidas
-  // para que la salida más reciente quede anclada justo encima del prompt y el historial suba.
+  // Orden de abajo hacia arriba: la salida más reciente queda anclada justo encima del prompt
   const reversedEntries = [...terminalHistory].reverse();
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 h-full">
       {/* Consola Principal */}
-      <div className="xl:col-span-9 bg-[#09090b] border border-[#2d2642] rounded-xl flex flex-col overflow-hidden shadow-2xl min-h-[540px] max-h-[calc(100vh-155px)]">
+      <div className="xl:col-span-8 bg-[#09090b] border border-[#2d2642] rounded-xl flex flex-col overflow-hidden shadow-2xl min-h-[560px] max-h-[calc(100vh-155px)]">
         {/* Barra superior de host */}
         <div className="bg-[#12101c] border-b border-[#272238] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -127,6 +125,7 @@ export const TerminalModule: React.FC = () => {
                   key={h.id}
                   onClick={() => {
                     setTerminalHostId(h.id);
+                    setSelectedCategory('ALL');
                     inputRef.current?.focus();
                   }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border transition cursor-pointer ${
@@ -208,8 +207,8 @@ export const TerminalModule: React.FC = () => {
             onKeyDown={handleKeyDown}
             placeholder={
               isLinux
-                ? 'Ej: df -h, ss -tulnp, systemctl status postgresql...'
-                : 'Ej: ipconfig /all, ping 8.8.8.8, nslookup google.com...'
+                ? 'Ej: help docker, df -i, ufw status, kubectl get pods, psql -c "..."'
+                : 'Ej: help red, ipconfig /all, ping -f -l 1472 192.168.20.10, telnet...'
             }
             autoFocus
             className="flex-1 bg-transparent text-zinc-100 placeholder:text-zinc-600 outline-none"
@@ -224,35 +223,107 @@ export const TerminalModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Panel lateral de comandos rápidos */}
-      <aside className="xl:col-span-3 bg-[#12101c] border border-[#272238] rounded-xl p-4 flex flex-col gap-3">
-        <div>
-          <h3 className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
-            Comandos Rápidos ({isLinux ? 'Linux' : 'Windows'})
-          </h3>
-          <p className="text-[11px] text-zinc-400 mt-0.5">
-            Haz clic para ejecutar directamente en <strong>{activeHost.name}</strong> o usa flechas ↑/↓ para historial.
-          </p>
+      {/* Panel lateral centralizado de Comandos Rápidos (con buscador y categorías) */}
+      <aside className="xl:col-span-4 bg-[#12101c] border border-[#272238] rounded-xl p-4 flex flex-col gap-3 max-h-[calc(100vh-155px)]">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
+              Catálogo Rápido ({isLinux ? 'Linux SRV-CORE' : 'Windows'})
+            </h3>
+            <p className="text-[11px] text-zinc-400">
+              {totalCmdCount} comandos disponibles • clic para ejecutar en <strong>{activeHost.name}</strong>
+            </p>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-1.5 overflow-y-auto">
-          {quickCommands.map((cmd) => (
+        {/* Buscador compacto */}
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={quickSearch}
+            onChange={(e) => setQuickSearch(e.target.value)}
+            placeholder="Buscar comando o síntoma (ej. df, ufw, k8s, psql)..."
+            className="w-full bg-[#09090b] border border-[#272238] focus:border-purple-500 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none"
+          />
+        </div>
+
+        {/* Chips de categoría */}
+        <div className="flex flex-wrap gap-1">
+          <button
+            onClick={() => setSelectedCategory('ALL')}
+            className={`px-2 py-1 rounded-md text-[10px] font-mono border cursor-pointer transition ${
+              selectedCategory === 'ALL'
+                ? 'bg-purple-600/30 border-purple-500 text-purple-200 font-bold'
+                : 'bg-[#09090b] border-[#272238] text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Todas ({categories.length})
+          </button>
+          {categories.map((cat) => (
             <button
-              key={cmd}
-              onClick={() => submitCommand(cmd)}
-              className="text-left px-3 py-2 rounded-lg bg-[#09090b] hover:bg-purple-600/20 border border-[#272238] hover:border-purple-500/50 font-mono text-[11px] text-cyan-300 transition cursor-pointer truncate"
-              title={cmd}
+              key={cat.id}
+              onClick={() => setSelectedCategory(cat.id)}
+              className={`px-2 py-1 rounded-md text-[10px] font-mono border cursor-pointer transition ${
+                selectedCategory === cat.id
+                  ? 'bg-cyan-600/25 border-cyan-500 text-cyan-200 font-bold'
+                  : 'bg-[#09090b] border-[#272238] text-zinc-400 hover:text-zinc-200'
+              }`}
             >
-              $ {cmd}
+              {cat.shortTitle}
             </button>
           ))}
         </div>
 
-        <div className="mt-auto p-3 rounded-lg bg-[#09090b] border border-[#272238] text-[11px] text-zinc-400 space-y-1">
-          <div className="font-semibold text-purple-300">Flujo Bottom-Up</div>
-          <p>
-            Las salidas más recientes aparecen inmediatamente encima del prompt para evitar perder foco en diagnósticos largos.
-          </p>
+        {/* Lista acordeón con scroll interno */}
+        <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+          {filteredCategories.length === 0 ? (
+            <div className="text-xs text-zinc-500 text-center py-6 font-mono">
+              Sin coincidencias para "{quickSearch}".
+            </div>
+          ) : (
+            filteredCategories.map((cat) => {
+              const isCollapsed = Boolean(collapsedCats[cat.id]) && !quickSearch.trim();
+              return (
+                <div
+                  key={cat.id}
+                  className="bg-[#09090b] border border-[#241f35] rounded-lg overflow-hidden"
+                >
+                  <button
+                    onClick={() => toggleCategoryCollapse(cat.id)}
+                    className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-mono font-bold text-purple-300 bg-[#151224] hover:bg-[#1b1730] cursor-pointer transition"
+                  >
+                    <span>
+                      {cat.title} ({cat.commands.length})
+                    </span>
+                    {isCollapsed ? (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {!isCollapsed && (
+                    <div className="p-2 space-y-1">
+                      {cat.commands.map((item) => (
+                        <button
+                          key={item.cmd}
+                          onClick={() => submitCommand(item.cmd)}
+                          className="w-full text-left px-2.5 py-1.5 rounded-md bg-[#12101c] hover:bg-purple-600/20 border border-[#221d33] hover:border-purple-500/50 transition cursor-pointer group"
+                          title={item.desc}
+                        >
+                          <div className="font-mono text-[11px] text-cyan-300 group-hover:text-cyan-200 truncate">
+                            $ {item.cmd}
+                          </div>
+                          <div className="text-[10px] text-zinc-500 truncate">{item.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       </aside>
     </div>

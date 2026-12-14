@@ -942,6 +942,18 @@ export function executeCommand(
           output: `Contenedor ${target.name} falló al arrancar: PostgreSQL Service está detenido. Levanta PostgreSQL primero.`,
         };
       }
+      if (target.name === 'api-inventario') {
+        const redis = state.containers.find((x) => x.name === 'redis-cache');
+        if (redis && redis.status !== 'Up') {
+          target.status = 'Restarting';
+          target.logs.push('[2026-12-14 15:40:12] ERROR ECONNREFUSED 127.0.0.1:6379 — redis-cache no está en ejecución.');
+          return {
+            status: 'error',
+            nextState: next,
+            output: `Contenedor ${target.name} entró en CrashLoop: redis-cache está detenido (${redis.status}). Inicia redis-cache primero.`,
+          };
+        }
+      }
       target.status = 'Up';
       target.logs.push(`[2026-12-14 14:55:15] INFO  ${target.name} started successfully on port ${target.port}.`);
       return {

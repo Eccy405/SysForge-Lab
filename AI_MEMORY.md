@@ -154,3 +154,17 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
   - Creado `src/components/ActiveIncidentDrawer.tsx` e integrado en el encabezado persistente de `src/App.tsx`.
   - Unifica el banner de los 32 tickets de campaña (borde púrpura) y el de **Modo Caos** (borde rojo con reloj SLA en vivo) en un encabezado clickeable (`Ver detalles ▾` / `Ocultar ▴`) con overlay fijo que no pierde el scroll actual.
   - Incluye metadatos completos, síntomas, pistas opcionales ocultas por defecto, validación inline directa (`Validar Ticket` / `Validar Caos`), salto rápido a la pestaña de origen, cierre con tecla `Escape` y contracción automática al cambiar de pestaña.
+- [x] **Pack v3.1 (10 Tickets Avanzados — Tickets 33 al 42 & Escalado 42/42):**
+  - Agregada validación de dependencia `redis-cache` → `api-inventario` en `src/engine/terminalEngine.ts` y `src/context/LabContext.tsx`.
+  - **Nuevos tickets en `src/data/tickets.ts`:**
+    - `tk-33` (`INC-3101`): DNS `CNAME` `portal.sysforge.local → intranet.sysforge.local` + validación HTTP 200.
+    - `tk-34` (`INC-3102`): Doble causa `PC-01` en `VLAN 30` + IP estática en otra subred → `VLAN 10` + modo DHCP + `ipconfig /release` & `/renew`.
+    - `tk-35` (`INC-3103`): Dependencia Docker (`redis-cache` `Exited` → `api-inventario` CrashLoop) → levantar ambos en orden.
+    - `tk-36` (`INC-3104`): Docker + Firewall BD (`5432/tcp` en `DENY` en UFW con PostgreSQL y `api-inventario` activos) → `ufw allow 5432/tcp`.
+    - `tk-37` (`INC-3105`): Triple fallo `arojas` (bloqueada en AD + fuera de `Contabilidad` + `SMB` detenido) → desbloquear + grupo + SMB + `net use`.
+    - `tk-38` (`INC-3106`): `/var` al 100% + `/usr/local/bin/logclean.sh` en `644` (`exit 126`) → liberar `/var` + `chmod +x /usr/local/bin/logclean.sh`.
+    - `tk-39` (`INC-3107`): Caída total Sucursal Norte (`wg0` caído + `51820/udp` `DENY` + ruta `192.168.20.0/24` deshabilitada) → reparar las 3 capas.
+    - `tk-40` (`INC-3108`): Portal público caído (NAT `443 → 192.168.10.77` + SSL expirado) → corregir NAT a `192.168.10.10` + `certbot renew` + `systemctl reload nginx`.
+    - `tk-41` (`INC-3109`): Estación `PC-03` (`VT-x` desactivado en BIOS + proceso fugado PID `6104` al 94% CPU) → activar VT-x + F10 + `taskkill /pid 6104`.
+    - `tk-42` (`INC-3110` — Jefe Final): Auditoría y Hardening (bloquear `23/tcp` Telnet en UFW + quitar proxy en `PC-02` + restaurar `/etc/app/config.json` desde `/backups` + confirmar `nginx`, `postgresql` y `api-inventario` activos).
+  - Escalado de rangos sobre **42 tickets totales** con rango máximo **Master Systems Architect** (`42/42`).

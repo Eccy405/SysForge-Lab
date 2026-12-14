@@ -53,11 +53,12 @@ export function getTechnicalRank(completedCount: number): {
   level: string;
   color: string;
 } {
-  if (completedCount >= 32) return { title: 'Principal Infrastructure Architect', level: 'L3+ Principal', color: 'text-purple-400' };
-  if (completedCount >= 26) return { title: 'Ingeniero DevOps', level: 'L3+ DevOps', color: 'text-fuchsia-400' };
-  if (completedCount >= 21) return { title: 'Arquitecto SysAdmin', level: 'L3 Senior', color: 'text-cyan-400' };
-  if (completedCount >= 15) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-emerald-400' };
-  if (completedCount >= 8) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-teal-400' };
+  if (completedCount >= 42) return { title: 'Master Systems Architect', level: 'L3+ Master', color: 'text-purple-400' };
+  if (completedCount >= 35) return { title: 'Principal Infrastructure Architect', level: 'L3+ Principal', color: 'text-fuchsia-400' };
+  if (completedCount >= 28) return { title: 'Ingeniero DevOps', level: 'L3+ DevOps', color: 'text-cyan-400' };
+  if (completedCount >= 21) return { title: 'Arquitecto SysAdmin', level: 'L3 Senior', color: 'text-sky-400' };
+  if (completedCount >= 14) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-emerald-400' };
+  if (completedCount >= 7) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-teal-400' };
   if (completedCount >= 3) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
   return { title: 'Aprendiz de Infraestructura', level: 'Trainee', color: 'text-zinc-400' };
 }
@@ -610,6 +611,20 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : x
           ),
         };
+      }
+      if (c.name === 'api-inventario') {
+        const redis = prev.containers.find((x) => x.name === 'redis-cache');
+        if (redis && redis.status !== 'Up') {
+          feedback = 'Error: redis-cache está detenido. Inícialo primero.';
+          return {
+            ...prev,
+            containers: prev.containers.map((x) =>
+              x.id === containerId
+                ? { ...x, status: 'Restarting', logs: [...x.logs, `[${nowTime()}] ERROR ECONNREFUSED 127.0.0.1:6379 (redis-cache)`] }
+                : x
+            ),
+          };
+        }
       }
       feedback = `${c.name} iniciado correctamente (Up).`;
       return {

@@ -4,6 +4,7 @@ import {
   canReachInternet,
   canReachLanNode,
   canReachRemoteBranch,
+  checkFirewallPort,
   detectIpConflicts,
   isApipa,
   queryDnsZone,
@@ -1219,6 +1220,446 @@ export const TICKETS: TicketDefinition[] = [
       if (!dockerOk) pending.push('Iniciar contenedor api-inventario');
       if (!raidOk) pending.push('Reemplazar /dev/sdb y completar Resync en /dev/md0');
       return { ok: false, details: `Pendiente en Crisis de Producción: ${pending.join(' • ')}.` };
+    },
+  },
+  // ==================== PACK v3.1: TICKETS 33 AL 42 (AVANZADOS / JEFE FINAL) ====================
+  {
+    id: 'tk-33',
+    code: 'INC-3101',
+    title: 'intranet.sysforge.local funciona, pero portal.sysforge.local no resuelve ni carga',
+    priority: 'Alta',
+    category: 'L3 / DNS CNAME + Nginx',
+    affectedUser: 'Equipo Comercial',
+    affectedHost: 'SRV-CORE (DNS Zone)',
+    symptom:
+      'La dirección intranet.sysforge.local funciona perfecto, pero el nuevo enlace portal.sysforge.local no resuelve ni carga en ningún equipo.',
+    hint: 'Ejecuta "dig portal.sysforge.local CNAME" o "nslookup portal.sysforge.local". En Consola Admin > Zona DNS, corrige el registro CNAME de "portal" para que apunte a "intranet.sysforge.local" y valida con "curl -I https://portal.sysforge.local".',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.dnsZone = s.dnsZone.filter((r) => r.host !== 'portal');
+      s.dnsZone.push({
+        id: 'dns-portal-broken',
+        host: 'portal',
+        type: 'CNAME',
+        value: 'old-web-retired.sysforge.local',
+        ttl: 3600,
+      });
+      return s;
+    },
+    validate: (state) => {
+      const hasCname = state.dnsZone.some(
+        (r) =>
+          r.host.toLowerCase() === 'portal' &&
+          r.type === 'CNAME' &&
+          r.value.toLowerCase().replace(/\.$/, '') === 'intranet.sysforge.local'
+      );
+      const http = testHttpHead(state, 'pc-01', 'https://portal.sysforge.local');
+      if (hasCname && http.ok) {
+        return { ok: true, details: 'Registro CNAME portal.sysforge.local → intranet.sysforge.local corregido y respondiendo 200 OK.' };
+      }
+      if (!hasCname) {
+        return { ok: false, details: 'El registro CNAME de "portal" aún no apunta a "intranet.sysforge.local" en la Zona DNS.' };
+      }
+      return { ok: false, details: http.summary };
+    },
+  },
+  {
+    id: 'tk-34',
+    code: 'INC-3102',
+    title: 'Movimos PC-01 a un puesto nuevo y ahora no tiene red ni acceso al servidor',
+    priority: 'Alta',
+    category: 'L2 / VLAN + DHCP (Doble Causa)',
+    affectedUser: 'María García (mgarcia)',
+    affectedHost: 'PC-01 / SW-CORE-24P',
+    symptom:
+      'Movimos PC-01 a un puesto nuevo y ahora no tiene red ni acceso al servidor, aunque el cable está bien conectado.',
+    hint: 'Doble causa: 1) En Topología > Switch Gestionable cambia el puerto Gi0/5 (PC-01) de VLAN 30 a VLAN 10 - Corporativa, 2) Cambia la NIC de PC-01 a modo DHCP y ejecuta "ipconfig /release" e "ipconfig /renew" en la Terminal de PC-01.',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.selectedNodeId = 'pc-01';
+      s.terminalHostId = 'pc-01';
+      s.switchPorts = s.switchPorts.map((p) => (p.nodeId === 'pc-01' ? { ...p, vlan: 30 } : p));
+      s.nodes['pc-01'].nic.mode = 'static';
+      s.nodes['pc-01'].nic.ip = '192.168.88.55';
+      s.nodes['pc-01'].nic.subnetMask = '255.255.255.0';
+      s.nodes['pc-01'].nic.gateway = '192.168.88.1';
+      return s;
+    },
+    validate: (state) => {
+      const port = state.switchPorts.find((p) => p.nodeId === 'pc-01');
+      const pc1 = state.nodes['pc-01'];
+      const lan = canReachLanNode(state, 'pc-01', 'srv-main');
+      if (port?.vlan === 10 && pc1.nic.mode === 'dhcp' && !isApipa(pc1.nic.ip) && lan.reachable) {
+        return { ok: true, details: `PC-01 en VLAN 10 Corporativa con IP DHCP válida (${pc1.nic.ip}) y conectividad completa.` };
+      }
+      const missing: string[] = [];
+      if (port?.vlan !== 10) missing.push(`Puerto Gi0/5 en VLAN ${port?.vlan} (cambiar a VLAN 10)`);
+      if (pc1.nic.mode !== 'dhcp') missing.push('Cambiar NIC de PC-01 a modo DHCP');
+      if (!lan.reachable || isApipa(pc1.nic.ip)) missing.push('Ejecutar ipconfig /release e ipconfig /renew en PC-01');
+      return { ok: false, details: missing.join(' • ') };
+    },
+  },
+  {
+    id: 'tk-35',
+    code: 'INC-3103',
+    title: 'Errores de sesión en inventario y contenedor api-inventario en bucle de reinicio',
+    priority: 'Crítica',
+    category: 'L3 / Dependencia de Contenedores Docker',
+    affectedUser: 'Operaciones',
+    affectedHost: 'SRV-CORE (Docker)',
+    symptom:
+      'El sistema de inventario arroja errores de sesión y el contenedor api-inventario se reinicia en bucle constantemente.',
+    hint: 'Ejecuta "docker ps -a" y "docker logs api-inventario" en SRV-CORE: falla porque redis-cache está Exited. Ejecuta "docker start redis-cache" y luego "docker restart api-inventario".',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.containers = s.containers.map((c) => {
+        if (c.name === 'redis-cache') return { ...c, status: 'Exited' };
+        if (c.name === 'api-inventario') {
+          return {
+            ...c,
+            status: 'Restarting',
+            logs: [
+              ...c.logs,
+              '[2026-12-14 15:40:01] ERROR SessionStore: connect ECONNREFUSED 127.0.0.1:6379 (redis-cache)',
+              '[2026-12-14 15:40:03] FATAL Exiting with code 1 (CrashLoopBackOff)',
+            ],
+          };
+        }
+        return c;
+      });
+      return s;
+    },
+    validate: (state) => {
+      const redis = state.containers.find((c) => c.name === 'redis-cache');
+      const api = state.containers.find((c) => c.name === 'api-inventario');
+      if (redis?.status === 'Up' && api?.status === 'Up') {
+        return { ok: true, details: 'redis-cache y api-inventario nuevamente en estado Up.' };
+      }
+      return {
+        ok: false,
+        details: `Estado actual: redis-cache=${redis?.status}, api-inventario=${api?.status}. Ambos deben estar Up.`,
+      };
+    },
+  },
+  {
+    id: 'tk-36',
+    code: 'INC-3104',
+    title: 'La web de inventario abre, pero al consultar o guardar falla la conexión a BD',
+    priority: 'Crítica',
+    category: 'L3 / Docker + Firewall PostgreSQL',
+    affectedUser: 'Toda la oficina',
+    affectedHost: 'SRV-CORE (UFW / 5432)',
+    symptom:
+      'La interfaz web de inventario carga, PostgreSQL está Running y api-inventario está Up, pero cualquier consulta o guardado da timeout contra la base de datos.',
+    hint: 'Revisa "docker logs api-inventario", "ss -tulnp" y "ufw status" en SRV-CORE: el puerto 5432/tcp está en DENY. Ábrelo con "ufw allow 5432/tcp" o desde Consola Admin > Firewall.',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'srv-main' && r.port === 5432 ? { ...r, action: 'DENY' } : r
+      );
+      s.containers = s.containers.map((c) =>
+        c.name === 'api-inventario'
+          ? {
+              ...c,
+              logs: [
+                ...c.logs,
+                '[2026-12-14 15:42:10] ERROR DB Pool timeout connecting to 192.168.10.10:5432 (packet filtered)',
+              ],
+            }
+          : c
+      );
+      return s;
+    },
+    validate: (state) => {
+      const tcp = testTcpConnection(state, 'pc-01', '192.168.10.10', 5432);
+      const api = state.containers.find((c) => c.name === 'api-inventario');
+      if (tcp.open && api?.status === 'Up') {
+        return { ok: true, details: 'Puerto 5432/tcp permitido en UFW, PostgreSQL escuchando y api-inventario conectada.' };
+      }
+      return { ok: false, details: !tcp.open ? tcp.message : 'El contenedor api-inventario debe estar Up.' };
+    },
+  },
+  {
+    id: 'tk-37',
+    code: 'INC-3105',
+    title: 'Andrea Rojas (arojas) no puede iniciar sesión ni abrir \\\\SRV-FILE\\Contabilidad',
+    priority: 'Crítica',
+    category: 'L2 / Triple Fallo (AD + Grupo + SMB)',
+    affectedUser: 'Andrea Rojas (arojas)',
+    affectedHost: 'PC-03 / SRV-CORE',
+    symptom:
+      'Andrea Rojas no puede entrar a su equipo PC-03 ni acceder a los archivos compartidos de Contabilidad.',
+    hint: 'Tres causas simultáneas: 1) Desbloquea a arojas en Active Directory, 2) Agrégala nuevamente al grupo "Contabilidad", 3) Inicia el servicio "SMB File Share" y 4) Verifica mapeando con "net use Z: \\\\SRV-FILE\\Contabilidad" desde PC-03.',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-03';
+      s.services.smb.status = 'stopped';
+      s.adUsers = s.adUsers.map((u) =>
+        u.username === 'arojas'
+          ? { ...u, status: 'locked', failedAttempts: 5, groups: ['Impresion_Red'], mappedDrives: {} }
+          : u
+      );
+      s.eventLogs.unshift({
+        id: 'evt-tk37',
+        timestamp: '15:44:00',
+        host: 'SRV-CORE',
+        eventId: 4740,
+        level: 'Error',
+        source: 'Microsoft-Windows-Security-Auditing',
+        message: 'Cuenta arojas bloqueada y servicio SMB File Share detenido.',
+      });
+      return s;
+    },
+    validate: (state) => {
+      const user = state.adUsers.find((u) => u.username === 'arojas');
+      const unlocked = user?.status === 'active';
+      const inGroup = Boolean(user?.groups.includes('Contabilidad'));
+      const smbUp = state.services.smb.status === 'running';
+      const mapped = Object.values(user?.mappedDrives ?? {}).some((p) =>
+        p.toLowerCase().includes('contabilidad')
+      );
+      if (unlocked && inGroup && smbUp && mapped) {
+        return { ok: true, details: 'Cuenta arojas desbloqueada, añadida a Contabilidad, SMB activo y unidad mapeada con net use.' };
+      }
+      const pending: string[] = [];
+      if (!unlocked) pending.push('Desbloquear arojas en AD');
+      if (!inGroup) pending.push('Agregar arojas al grupo Contabilidad');
+      if (!smbUp) pending.push('Iniciar servicio SMB File Share');
+      if (!mapped) pending.push('Ejecutar "net use Z: \\\\SRV-FILE\\Contabilidad" en PC-03');
+      return { ok: false, details: pending.join(' • ') };
+    },
+  },
+  {
+    id: 'tk-38',
+    code: 'INC-3106',
+    title: 'Servidor sin espacio en /var porque la limpieza automática en Cron no corre',
+    priority: 'Crítica',
+    category: 'L3 / Disco Lleno + Cron',
+    affectedUser: 'Operaciones TI',
+    affectedHost: 'SRV-CORE (Linux)',
+    symptom:
+      'El servidor volvió a quedar al 100% en /var porque el script semanal de limpieza de logs programado en Cron lleva semanas fallando.',
+    hint: 'En SRV-CORE: 1) Libera /var con "rm /var/log/app-rotated.log" o "truncate -s 0 /var/log/app-rotated.log", 2) Revisa "crontab -l" y corrige los permisos con "chmod +x /usr/local/bin/logclean.sh".',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.linuxPartitions = s.linuxPartitions.map((p) => (p.mount === '/var' ? { ...p, usedGb: 40 } : p));
+      s.linuxLogFiles.push({
+        path: '/var/log/app-rotated.log',
+        sizeGb: 28.0,
+        permissions: '-rw-r--r--',
+        owner: 'root:root',
+        removable: true,
+      });
+      s.cronJobs = s.cronJobs.map((j) =>
+        j.scriptPath === '/usr/local/bin/logclean.sh'
+          ? {
+              ...j,
+              permissions: '-rw-r--r--',
+              lastExitCode: 126,
+              lastOutput: '/bin/sh: 1: /usr/local/bin/logclean.sh: Permission denied',
+            }
+          : j
+      );
+      return s;
+    },
+    validate: (state) => {
+      const varPart = state.linuxPartitions.find((p) => p.mount === '/var');
+      const varOk = varPart ? varPart.usedGb / varPart.sizeGb < 0.8 : false;
+      const cron = state.cronJobs.find((j) => j.scriptPath === '/usr/local/bin/logclean.sh');
+      const cronOk = Boolean(cron && cron.permissions.includes('x') && cron.lastExitCode === 0);
+      if (varOk && cronOk) {
+        return { ok: true, details: 'Partición /var liberada y permisos de /usr/local/bin/logclean.sh corregidos (exit 0).' };
+      }
+      const pending: string[] = [];
+      if (!varOk) pending.push('Liberar espacio en /var (rm o truncate -s 0 /var/log/app-rotated.log)');
+      if (!cronOk) pending.push('Aplicar chmod +x /usr/local/bin/logclean.sh');
+      return { ok: false, details: pending.join(' • ') };
+    },
+  },
+  {
+    id: 'tk-39',
+    code: 'INC-3107',
+    title: 'Caída total de Sucursal Norte (192.168.20.10) tras reinicio del router',
+    priority: 'Crítica',
+    category: 'L3 / VPN + Firewall + Ruta Estática',
+    affectedUser: 'Sede Central & Sucursal Norte',
+    affectedHost: 'GW-CORP-01 / SRV-CORE',
+    symptom:
+      'Ningún equipo de la oficina logra llegar al servidor de Sucursal Norte (192.168.20.10) tras el reinicio del router principal.',
+    hint: 'Tres puntos a reparar: 1) Activa la ruta estática 192.168.20.0/24 en Topología > Router, 2) Abre el puerto 51820/udp en UFW ("ufw allow 51820/udp"), 3) Levanta el túnel VPN wg0 ("systemctl start vpn" o en Topología) y confirma con "ping 192.168.20.10".',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.vpnTunnelUp = false;
+      s.services.vpn.status = 'stopped';
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'srv-main' && r.port === 51820 ? { ...r, action: 'DENY' } : r
+      );
+      s.staticRoutes = s.staticRoutes.map((r) =>
+        r.destination === '192.168.20.0/24' ? { ...r, enabled: false } : r
+      );
+      return s;
+    },
+    validate: (state) => {
+      const res = canReachRemoteBranch(state, 'pc-01');
+      if (res.reachable) {
+        return { ok: true, details: 'Ruta 192.168.20.0/24 activa, puerto 51820/udp abierto, túnel wg0 arriba y Sucursal Norte respondiendo.' };
+      }
+      return { ok: false, details: res.reason };
+    },
+  },
+  {
+    id: 'tk-40',
+    code: 'INC-3108',
+    title: 'Portal público caído desde Internet y alerta de certificado SSL vencido',
+    priority: 'Crítica',
+    category: 'L3 / NAT + Certificado SSL',
+    affectedUser: 'Clientes Externos',
+    affectedHost: 'GW-CORP-01 / SRV-CORE',
+    symptom:
+      'Los clientes externos reportan que el portal público no responde y, al reintentar por la red interna, el navegador alerta certificado SSL caducado.',
+    hint: '1) En Topología > NAT corrige el puerto 443 hacia 192.168.10.10, 2) En SRV-CORE ejecuta "certbot renew" y "systemctl reload nginx" (o desde Consola Admin > Nginx & SSL).',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.natRules = s.natRules.map((n) =>
+        n.externalPort === 443 ? { ...n, internalIp: '192.168.10.77' } : n
+      );
+      s.nginxVhosts = s.nginxVhosts.map((v) => ({
+        ...v,
+        sslValid: false,
+        sslExpiresAt: '2026-12-01',
+        needsReload: true,
+      }));
+      return s;
+    },
+    validate: (state) => {
+      const nat = testPublicNat(state);
+      const http = testHttpHead(state, 'pc-01', 'https://intranet.sysforge.local');
+      if (nat.ok && http.ok) {
+        return { ok: true, details: 'NAT 443 apuntando a 192.168.10.10, SSL renovado con Certbot y Nginx recargado.' };
+      }
+      const pending: string[] = [];
+      if (!nat.ok) pending.push(nat.reason);
+      if (!http.ok) pending.push(http.summary);
+      return { ok: false, details: pending.join(' • ') };
+    },
+  },
+  {
+    id: 'tk-41',
+    code: 'INC-3109',
+    title: 'PC-03 no arranca VirtualBox (VT-x desactivado) y está casi congelado',
+    priority: 'Alta',
+    category: 'L2 / BIOS Virtualización + Fuga CPU',
+    affectedUser: 'Andrea Rojas (arojas)',
+    affectedHost: 'PC-03',
+    symptom:
+      'En PC-03 VirtualBox arroja error de virtualización de hardware no disponible y además el equipo está extremadamente lento por consumo desbordado de CPU.',
+    hint: '1) En Talleres RJ45 & BIOS > BIOS/UEFI > Advanced activa Intel VT-x / AMD-V y pulsa Save & Exit (F10), 2) En la Terminal de PC-03 ejecuta "tasklist" y finaliza el proceso fugado (PID 6104) con "taskkill /pid 6104".',
+    recommendedModule: 'workshops',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-03';
+      s.bios.vtEnabled = false;
+      s.bios.saved = false;
+      s.processes.push({
+        pid: 6104,
+        hostId: 'pc-03',
+        name: 'telemetry_indexer.exe',
+        user: 'arojas',
+        cpuPercent: 94,
+        ramMb: 5890,
+        status: 'High Load',
+        critical: false,
+      });
+      return s;
+    },
+    validate: (state) => {
+      const vtOk = state.bios.vtEnabled && state.bios.saved;
+      const procGone = !state.processes.some((p) => p.hostId === 'pc-03' && p.pid === 6104);
+      if (vtOk && procGone) {
+        return { ok: true, details: 'VT-x/AMD-V activado y guardado en BIOS, y proceso fugado (PID 6104) finalizado en PC-03.' };
+      }
+      const pending: string[] = [];
+      if (!vtOk) pending.push('Activar VT-x/AMD-V y guardar cambios (F10) en BIOS/UEFI');
+      if (!procGone) pending.push('Finalizar telemetry_indexer.exe (PID 6104) en PC-03');
+      return { ok: false, details: pending.join(' • ') };
+    },
+  },
+  {
+    id: 'tk-42',
+    code: 'INC-3110',
+    title: 'JEFE FINAL — Simulacro de Auditoría de Seguridad y Hardening Completo',
+    priority: 'Crítica',
+    category: 'L3+ / Auditoría, Hardening & Recovery',
+    affectedUser: 'Seguridad Informática & Dirección TI',
+    affectedHost: 'SRV-CORE & PC-02',
+    symptom:
+      'Auditoría crítica detectó 4 hallazgos: puerto inseguro Telnet (23/tcp) expuesto en SRV-CORE, un proxy sospechoso activo en PC-02, /etc/app/config.json corrupto y servicios críticos detenidos.',
+    hint: '1) Bloquea 23/tcp en SRV-CORE ("ufw deny 23/tcp" o elimínalo en Firewall), 2) Desactiva el Proxy Manual en PC-02, 3) Restaura /etc/app/config.json con "tar -xzf /backups/app-config-2026-12-14.tar.gz -C /", 4) Asegura que nginx, postgresql, app-backend y el contenedor api-inventario queden activos.',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.firewallRules.push({
+        id: 'fw-telnet-insecure',
+        hostId: 'srv-main',
+        port: 23,
+        protocol: 'TCP',
+        action: 'ALLOW',
+        comment: 'Telnet Inseguro (Hallazgo Auditoría)',
+      });
+      s.nodes['pc-02'].nic.proxyEnabled = true;
+      s.nodes['pc-02'].nic.proxyAddress = '10.66.66.6:8080';
+      s.appConfigJson = '{ "service": "sysforge-inventory-api", <<< CORRUPTED_BY_INCIDENT >>>';
+      s.services['app-backend'].status = 'stopped';
+      s.services.nginx.status = 'stopped';
+      s.services.postgres.status = 'stopped';
+      s.containers = s.containers.map((c) =>
+        c.name === 'api-inventario' ? { ...c, status: 'Exited' } : c
+      );
+      return s;
+    },
+    validate: (state) => {
+      const telnetBlocked = !checkFirewallPort(state, 'srv-main', 23, 'TCP').allowed;
+      const pc2ProxyOff = !state.nodes['pc-02'].nic.proxyEnabled;
+      let configOk = false;
+      try {
+        const parsed = JSON.parse(state.appConfigJson);
+        configOk = Boolean(parsed && parsed.service === 'sysforge-inventory-api');
+      } catch {
+        configOk = false;
+      }
+      const nginxOk = state.services.nginx.status === 'running';
+      const pgOk = state.services.postgres.status === 'running';
+      const apiOk = state.containers.find((c) => c.name === 'api-inventario')?.status === 'Up';
+
+      if (telnetBlocked && pc2ProxyOff && configOk && nginxOk && pgOk && apiOk) {
+        return {
+          ok: true,
+          details: '¡Auditoría aprobada al 100%! Telnet 23/tcp bloqueado, Proxy de PC-02 limpio, config.json restaurado y Nginx + PostgreSQL + api-inventario operativos.',
+        };
+      }
+      const pending: string[] = [];
+      if (!telnetBlocked) pending.push('Bloquear puerto inseguro 23/tcp en UFW');
+      if (!pc2ProxyOff) pending.push('Desactivar Proxy Manual en PC-02');
+      if (!configOk) pending.push('Restaurar /etc/app/config.json desde /backups');
+      if (!nginxOk) pending.push('Iniciar nginx');
+      if (!pgOk) pending.push('Iniciar postgresql');
+      if (!apiOk) pending.push('Iniciar contenedor api-inventario');
+      return { ok: false, details: `Hallazgos pendientes: ${pending.join(' • ')}.` };
     },
   },
 ];

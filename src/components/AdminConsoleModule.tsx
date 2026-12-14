@@ -35,6 +35,8 @@ const ALL_GROUPS: AdGroup[] = ['Contabilidad', 'Ventas', 'TI_Admins', 'Impresion
 export const AdminConsoleModule: React.FC = () => {
   const {
     state,
+    nav,
+    navigateAdminSub,
     toggleService,
     restartService,
     toggleUserLock,
@@ -52,7 +54,8 @@ export const AdminConsoleModule: React.FC = () => {
     restoreBackupFile,
   } = useLab();
 
-  const [tab, setTab] = useState<'ad' | 'services' | 'firewall' | 'dns' | 'raid' | 'nginx' | 'docker' | 'cron' | 'ha' | 'security' | 'postgres' | 'k8s' | 'storage' | 'events' | 'tasks'>('ad');
+  const tab = nav.adminSub;
+  const setTab = navigateAdminSub;
   const [taskHost, setTaskHost] = useState<NodeId>('pc-02');
   const [eventFilter, setEventFilter] = useState<string>('ALL');
 
@@ -99,7 +102,7 @@ export const AdminConsoleModule: React.FC = () => {
           { id: 'docker', label: 'Docker', icon: Box },
           { id: 'cron', label: 'Cron', icon: Clock },
           { id: 'raid', label: 'RAID/Backups', icon: Database },
-          { id: 'ha', label: 'HA, Redis & Nginx+', icon: ServerCog },
+          { id: 'haproxy', label: 'HA, Redis & Nginx+', icon: ServerCog },
           { id: 'security', label: 'Seguridad & NTP', icon: Lock },
           { id: 'postgres', label: 'PostgreSQL Admin', icon: Database },
           { id: 'k8s', label: 'Mini-K8s & CI/CD', icon: Box },
@@ -730,7 +733,7 @@ export const AdminConsoleModule: React.FC = () => {
       {tab === 'nginx' && <NginxSslConsole />}
       {tab === 'docker' && <DockerConsole />}
       {tab === 'cron' && <CronConsole />}
-      {tab === 'ha' && <HaRedisNginxConsole />}
+      {tab === 'haproxy' && <HaRedisNginxConsole />}
       {tab === 'security' && <SecurityNtpConsole />}
       {tab === 'postgres' && <PostgresAdminConsole />}
       {tab === 'k8s' && <K8sCiCdConsole />}

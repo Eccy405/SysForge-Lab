@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   BookOpen,
   Cpu,
@@ -32,8 +32,9 @@ const NAV_ITEMS: { id: ModuleId; label: string; short: string; icon: React.Compo
 ];
 
 const LabShell: React.FC = () => {
-  const [activeModule, setActiveModule] = useState<ModuleId>('tickets');
-  const { progress } = useLab();
+  const { progress, nav, navigateTab } = useLab();
+  const activeModule = nav.tab;
+  const setActiveModule = navigateTab;
 
   const completedCount = Object.keys(progress.completed).length;
   const rank = getTechnicalRank(completedCount);

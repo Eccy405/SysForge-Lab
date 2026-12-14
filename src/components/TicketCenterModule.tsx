@@ -18,13 +18,11 @@ import {
 } from 'lucide-react';
 import { getTechnicalRank, useLab } from '../context/LabContext';
 import { TICKETS } from '../data/tickets';
-import type { ModuleId } from '../types/lab';
+import type { ActFilter, ModuleId } from '../types/lab';
 
 interface TicketCenterModuleProps {
   onNavigate: (mod: ModuleId) => void;
 }
-
-type ActFilter = 'all' | 'act1_3' | 'act4' | 'act5' | 'act6' | 'act7' | 'act8';
 
 const ACT_TABS: { id: ActFilter; label: string; min: number; max: number }[] = [
   { id: 'all', label: 'Todos (100)', min: 1, max: 100 },
@@ -42,6 +40,8 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
   const {
     state,
     progress,
+    nav,
+    updateTicketsView,
     loadTicket,
     resetLab,
     completeActiveTicket,
@@ -49,12 +49,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
     importProgressJson,
   } = useLab();
 
-  const [selectedId, setSelectedId] = useState<string>(state.activeTicketId || TICKETS[0].id);
-  const [actFilter, setActFilter] = useState<ActFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'done'>('all');
-  const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const { selectedId, actFilter, statusFilter, priorityFilter, search, page } = nav.ticketsView;
 
   const [showHint, setShowHint] = useState(false);
   const [validationFeedback, setValidationFeedback] = useState<{
@@ -98,7 +93,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
   const pageTickets = filteredTickets.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const handleLoad = (id: string) => {
-    setSelectedId(id);
+    updateTicketsView({ selectedId: id });
     setShowHint(false);
     setValidationFeedback(null);
     loadTicket(id);
@@ -202,8 +197,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
             <button
               key={act.id}
               onClick={() => {
-                setActFilter(act.id);
-                setPage(1);
+                updateTicketsView({ actFilter: act.id, page: 1 });
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                 actFilter === act.id
@@ -223,8 +217,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               type="text"
               value={search}
               onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
+                updateTicketsView({ search: e.target.value, page: 1 });
               }}
               placeholder="Buscar por ID, título, tecnología o síntoma..."
               className="w-full bg-[#09090b] border border-[#272238] focus:border-purple-500 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none"
@@ -240,8 +233,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               <button
                 key={st.id}
                 onClick={() => {
-                  setStatusFilter(st.id);
-                  setPage(1);
+                  updateTicketsView({ statusFilter: st.id, page: 1 });
                 }}
                 className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
                   statusFilter === st.id
@@ -257,8 +249,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
           <select
             value={priorityFilter}
             onChange={(e) => {
-              setPriorityFilter(e.target.value);
-              setPage(1);
+              updateTicketsView({ priorityFilter: e.target.value, page: 1 });
             }}
             className="bg-[#09090b] border border-[#272238] rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-200"
           >
@@ -287,7 +278,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
             <div className="flex items-center gap-1.5 text-xs font-mono text-zinc-400">
               <button
                 disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => updateTicketsView({ page: Math.max(1, safePage - 1) })}
                 className="p-1 rounded bg-[#09090b] border border-[#272238] disabled:opacity-30 cursor-pointer"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -297,7 +288,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               </span>
               <button
                 disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => updateTicketsView({ page: Math.min(totalPages, safePage + 1) })}
                 className="p-1 rounded bg-[#09090b] border border-[#272238] disabled:opacity-30 cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -316,7 +307,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
                 <button
                   key={tk.id}
                   onClick={() => {
-                    setSelectedId(tk.id);
+                    updateTicketsView({ selectedId: tk.id });
                     setShowHint(false);
                     setValidationFeedback(null);
                   }}

@@ -464,3 +464,41 @@ export interface ProgressData {
   completed: Record<string, CompletedTicketRecord>;
   chaosStats?: ChaosStats;
 }
+
+export type AdminTab =
+  | 'ad'
+  | 'services'
+  | 'firewall'
+  | 'dns'
+  | 'nginx'
+  | 'docker'
+  | 'cron'
+  | 'raid'
+  | 'haproxy'
+  | 'security'
+  | 'postgres'
+  | 'k8s'
+  | 'storage'
+  | 'events'
+  | 'tasks';
+
+export type WorkshopTab = 'rj45' | 'bios';
+
+export type ActFilter = 'all' | 'act1_3' | 'act4' | 'act5' | 'act6' | 'act7' | 'act8';
+
+export interface TicketTrayState {
+  selectedId: string;
+  actFilter: ActFilter;
+  statusFilter: 'all' | 'pending' | 'done';
+  priorityFilter: string;
+  search: string;
+  page: number;
+}
+
+export interface NavState {
+  tab: ModuleId;
+  adminSub: AdminTab;
+  workshopSub: WorkshopTab;
+  manualSub: string;
+  ticketsView: TicketTrayState;
+}

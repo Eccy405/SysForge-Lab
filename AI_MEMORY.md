@@ -186,3 +186,9 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
   - Organizado en 8 categorías Linux (`sistema`, `servicios`, `seguridad`, `web`, `docker`, `storage`, `db`, `k8s`) y 2 categorías Windows (`red`, `sistema`).
   - Actualizado `src/components/TerminalModule.tsx` con buscador compacto, chips de filtro por categoría y acordeones con scroll interno para que todos los comandos históricos y nuevos permanezcan siempre accesibles.
   - Conectado `help [categoria]` en `src/engine/terminalEngine.ts` a `formatHelpOutput()` de `src/data/terminalCommands.ts`.
+- [x] **Navegación Real con History API & Persistencia de Bandeja de Tickets (v4.1):**
+  - Creado `src/utils/navigation.ts` con sincronización sobre la raíz (`/?tab=...&sub=...&act=...&page=...&ticket=...`) para evitar errores `404` al recargar (`F5`) en Vercel.
+  - Integrado en `src/context/LabContext.tsx` (`nav`, `navigateTab`, `navigateAdminSub`, `navigateWorkshopSub`, `navigateManualSub`, `updateTicketsView`):
+    - Cambios de pestaña principal (`tab`) y subpestaña (`sub` en Admin, Talleres y Manual) registran entradas con `window.history.pushState(...)` y restauran exactamente el estado al recibir `window.addEventListener('popstate', ...)` (botones Atrás/Adelante del navegador).
+    - Cambios menores en la bandeja de Tickets (acto, página, filtro de estado/prioridad, búsqueda, ticket seleccionado) usan `window.history.replaceState(...)` para no contaminar el historial pero conservar la vista exacta ante `F5` o al navegar de regreso desde otras consolas.
+    - Respaldo automático en `sessionStorage` (`sysforge_lab_nav_v1`) para conservar la sección incluso al entrar a la raíz limpia.

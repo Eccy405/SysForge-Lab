@@ -19,6 +19,7 @@ import {
   fullManualToMarkdown,
 } from '../data/manualData';
 import { COMMAND_CATEGORIES, COMMAND_DICTIONARY } from '../data/commandDictionary';
+import { useLab } from '../context/LabContext';
 
 function downloadMarkdown(filename: string, content: string) {
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
@@ -33,7 +34,9 @@ function downloadMarkdown(filename: string, content: string) {
 const SYMPTOM_CHIPS = ['DNS', 'disco', 'puerto', 'firewall', 'docker', 'ssl', '502', 'vpn', 'cron', 'raid'];
 
 export const ManualModule: React.FC = () => {
-  const [activeId, setActiveId] = useState<string>(MANUAL_CHAPTERS[0].id);
+  const { nav, navigateManualSub } = useLab();
+  const activeId = nav.manualSub;
+  const setActiveId = navigateManualSub;
   const [search, setSearch] = useState('');
   const [cmdSearch, setCmdSearch] = useState('');
   const [cmdCategory, setCmdCategory] = useState<'ALL' | '8.1' | '8.2' | '8.3'>('ALL');

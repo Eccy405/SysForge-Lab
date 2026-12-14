@@ -41,8 +41,9 @@ function getExpectedOrders(std: CableStandard): { expectedA: WireColor[]; expect
 }
 
 export const WorkshopsModule: React.FC = () => {
-  const { state, updateRj45, updateBios } = useLab();
-  const [subTab, setSubTab] = useState<'rj45' | 'bios'>('rj45');
+  const { state, nav, navigateWorkshopSub, updateRj45, updateBios } = useLab();
+  const subTab = nav.workshopSub;
+  const setSubTab = navigateWorkshopSub;
   const [biosTab, setBiosTab] = useState<'Main' | 'Advanced' | 'Security' | 'Boot' | 'Exit'>('Boot');
   const [selectedWire, setSelectedWire] = useState<{ end: 'A' | 'B'; idx: number } | null>(null);
 

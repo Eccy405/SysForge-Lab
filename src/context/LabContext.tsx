@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AdGroup,
+  AdminTab,
   BiosState,
   ChaosDifficulty,
   ChaosStats,
@@ -10,6 +11,8 @@ import type {
   HaProxyState,
   K8sState,
   LabState,
+  ModuleId,
+  NavState,
   NginxAdvancedState,
   NicConfig,
   NodeId,
@@ -20,13 +23,21 @@ import type {
   SecurityState,
   ServiceKey,
   TerminalEntry,
+  TicketTrayState,
   VlanId,
+  WorkshopTab,
 } from '../types/lab';
 import { createBaselineState } from '../data/initialState';
 import { TICKETS } from '../data/tickets';
 import { requestDhcpLease } from '../engine/networkEngine';
 import { executeCommand } from '../engine/terminalEngine';
 import { buildChaosScenario, validateChaosScenario } from '../engine/chaosEngine';
+import {
+  buildNavUrl,
+  getInitialNavState,
+  parseNavFromUrl,
+  saveNavToSessionStorage,
+} from '../utils/navigation';
 
 const STORAGE_KEY = 'sysforge_lab_progress_v1';
 
@@ -74,6 +85,12 @@ interface LabContextValue {
   state: LabState;
   progress: ProgressData;
   terminalHistory: TerminalEntry[];
+  nav: NavState;
+  navigateTab: (tab: ModuleId) => void;
+  navigateAdminSub: (sub: AdminTab) => void;
+  navigateWorkshopSub: (sub: WorkshopTab) => void;
+  navigateManualSub: (chapterId: string) => void;
+  updateTicketsView: (patch: Partial<TicketTrayState>) => void;
   setSelectedNodeId: (id: NodeId) => void;
   setTerminalHostId: (id: NodeId) => void;
   updateNic: (nodeId: NodeId, patch: Partial<NicConfig>) => void;
@@ -141,6 +158,8 @@ function nowTime(): string {
 export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<LabState>(() => createBaselineState());
   const [progress, setProgress] = useState<ProgressData>(() => loadProgress());
+  const [nav, setNav] = useState<NavState>(() => getInitialNavState());
+  const navRef = useRef<NavState>(nav);
   const [terminalHistory, setTerminalHistory] = useState<TerminalEntry[]>([
     {
       id: 'init-1',
@@ -161,6 +180,79 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore quota errors
     }
   }, [progress]);
+
+  // Sincronización bidireccional con History API (pushState / replaceState / popstate) + sessionStorage
+  useEffect(() => {
+    const initial = navRef.current;
+    saveNavToSessionStorage(initial);
+    try {
+      window.history.replaceState(initial, '', buildNavUrl(initial));
+    } catch {
+      // ignore history errors in restricted environments
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const incoming =
+        event.state && typeof event.state === 'object' && 'tab' in event.state
+          ? (event.state as NavState)
+          : parseNavFromUrl(window.location.search, navRef.current);
+      navRef.current = incoming;
+      setNav(incoming);
+      saveNavToSessionStorage(incoming);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const commitNav = (next: NavState, mode: 'push' | 'replace') => {
+    navRef.current = next;
+    setNav(next);
+    saveNavToSessionStorage(next);
+    try {
+      const url = buildNavUrl(next);
+      if (mode === 'push') {
+        window.history.pushState(next, '', url);
+      } else {
+        window.history.replaceState(next, '', url);
+      }
+    } catch {
+      // ignore history errors
+    }
+  };
+
+  const navigateTab = (tab: ModuleId) => {
+    if (navRef.current.tab === tab) return;
+    commitNav({ ...navRef.current, tab }, 'push');
+  };
+
+  const navigateAdminSub = (adminSub: AdminTab) => {
+    if (navRef.current.tab === 'admin' && navRef.current.adminSub === adminSub) return;
+    commitNav({ ...navRef.current, tab: 'admin', adminSub }, 'push');
+  };
+
+  const navigateWorkshopSub = (workshopSub: WorkshopTab) => {
+    if (navRef.current.tab === 'workshops' && navRef.current.workshopSub === workshopSub) return;
+    commitNav({ ...navRef.current, tab: 'workshops', workshopSub }, 'push');
+  };
+
+  const navigateManualSub = (manualSub: string) => {
+    if (navRef.current.tab === 'manual' && navRef.current.manualSub === manualSub) return;
+    commitNav({ ...navRef.current, tab: 'manual', manualSub }, 'push');
+  };
+
+  const updateTicketsView = (patch: Partial<TicketTrayState>) => {
+    commitNav(
+      {
+        ...navRef.current,
+        ticketsView: {
+          ...navRef.current.ticketsView,
+          ...patch,
+        },
+      },
+      'replace'
+    );
+  };
 
   const setSelectedNodeId = (id: NodeId) => {
     setState((prev) => ({ ...prev, selectedNodeId: id }));
@@ -792,6 +884,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     configured.activeTicketId = ticket.id;
     configured.ticketStartedAt = Date.now();
     setState(configured);
+    updateTicketsView({ selectedId: ticket.id });
     setTerminalHistory((prev) => [
       ...prev,
       {
@@ -819,6 +912,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? Math.max(1, Math.round((Date.now() - state.ticketStartedAt) / 1000))
         : 60;
       setProgress((prev) => ({
+        ...prev,
         version: 1,
         completed: {
           ...prev.completed,
@@ -873,7 +967,12 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!parsed || typeof parsed !== 'object' || !parsed.completed) {
         return { ok: false, message: 'Formato JSON inválido: falta la propiedad "completed".' };
       }
-      setProgress({ version: 1, completed: parsed.completed });
+      setProgress((prev) => ({
+        ...prev,
+        version: 1,
+        completed: parsed.completed,
+        chaosStats: parsed.chaosStats || prev.chaosStats || DEFAULT_CHAOS_STATS,
+      }));
       return {
         ok: true,
         message: `Progreso importado (${Object.keys(parsed.completed).length} tickets completados).`,
@@ -888,6 +987,12 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       state,
       progress,
       terminalHistory,
+      nav,
+      navigateTab,
+      navigateAdminSub,
+      navigateWorkshopSub,
+      navigateManualSub,
+      updateTicketsView,
       setSelectedNodeId,
       setTerminalHostId,
       updateNic,
@@ -941,7 +1046,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exportProgressJson,
       importProgressJson,
     }),
-    [state, progress, terminalHistory]
+    [state, progress, terminalHistory, nav]
   );
 
   return <LabContext.Provider value={value}>{children}</LabContext.Provider>;

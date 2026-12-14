@@ -106,7 +106,7 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
 - Los bloques de salida se renderizan en orden cronológico invertido o anclados desde abajo hacia arriba (los resultados más recientes aparecen inmediatamente encima del prompt o empujando los anteriores hacia arriba en un flujo bottom-up con scroll natural hacia el fondo/arriba según modo, manteniendo el prompt fijo y el último comando siempre visible en la parte inferior/superior inmediata).
 - Implementaremos el diseño **bottom-up** exacto: la terminal crece de abajo hacia arriba (`flex-col-reverse` en el área de salida o historial con los eventos recientes abajo justo sobre la línea de comandos, y el historial fluyendo hacia arriba), con selector rápido de equipo (`PC-01`..`PC-04` en modo Windows CMD/PowerShell y `SRV-CORE` en modo Linux Bash).
 - Comandos soportados:
-  - **Windows / Red:** `ipconfig`, `ipconfig /all`, `ipconfig /release`, `ipconfig /renew`, `ping <dest>`, `tracert <dest>`, `nslookup <domain>`, `arp -a`, `netstat -ano`, `net use [unidad] [ruta]`, `net user [usuario]`, `gpupdate /force`, `tasklist`, `taskkill /pid <id>`, `sfc /scannow`, `systeminfo`, `curl <url>` (para probar proxy/web).
+  - **Windows / Red:** `ipconfig`, `ipconfig /all`, `ipconfig /release`, `ipconfig /renew`, `ping <dest>`, `tracert <dest>`, `nslookup <domain>`, `arp -a`, `netstat -ano`, `net use [unidad] [ruta]`, `netsh winhttp show proxy`, `net user [usuario]`, `net stop|start <servicio>`, `gpupdate /force`, `tasklist`, `taskkill /pid <id>`, `sfc /scannow`, `systeminfo`, `curl <url>` (para probar proxy/web).
   - **Linux (SRV-CORE):** `ip a`, `ss -tulnp`, `systemctl status <svc>`, `systemctl restart <svc>`, `systemctl start <svc>`, `systemctl stop <svc>`, `df -h`, `top`, `tail -n 20 /var/log/syslog`, `ls -lh /var/log`, `rm /var/log/app-rotated.log`, `truncate -s 0 /var/log/syslog`, `chmod <mode> <file>`.
   - **Globales:** `help`, `clear`, historial con `ArrowUp` / `ArrowDown`.
 
@@ -123,3 +123,7 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
 - [x] **Fase 7:** Módulo 5 — Consola de Administración: AD, Servicios, Visor de Eventos, Task Manager y Particiones Linux (`src/components/AdminConsoleModule.tsx`).
 - [x] **Fase 8:** Módulo 6 — Centro de Tickets con 14 escenarios, validación en vivo y persistencia JSON (`src/components/TicketCenterModule.tsx`).
 - [x] **Fase 9:** Ensamblado final (`src/App.tsx`), verificación de `npm run build`, `README.md` profesional y `git push` a GitHub.
+- [x] **Fase 10 (v1.1):**
+  - Agregado **Bloque 8: Diccionario Completo de Comandos (Windows, Active Directory y Linux)** en `src/data/commandDictionary.ts` y `src/components/ManualModule.tsx` con 28 fichas estructuradas en 3 categorías (`8.1 Red Windows`, `8.2 Sistema y AD`, `8.3 Servidor Linux`), buscador rápido por comando/síntoma, chips de filtro y exportación completa integrada en `.md` (por bloque y manual completo).
+  - Añadido soporte nativo en `src/engine/terminalEngine.ts` para `netsh winhttp show proxy` y `net stop / net start <servicio>`.
+  - Eliminado el botón visual "Renovar DHCP" del Editor de Adaptador NIC (`src/components/TopologyModule.tsx`), reemplazado por una nota técnica realista indicando el uso de `ipconfig /release` e `ipconfig /renew` desde la Terminal.

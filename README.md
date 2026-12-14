@@ -8,7 +8,7 @@ SysForge Lab es una estación de ingeniería interactiva diseñada para formar t
 
 ## Módulos Incluidos (v1.0 MVP)
 
-1. **Manual Técnico TI Completo (7 Bloques + Exportación `.md`)**
+1. **Manual Técnico TI Completo (8 Bloques + Exportación `.md`)**
    - Hardware, POST, códigos de pitidos, BIOS/UEFI, MBR/GPT, Secure Boot y BSOD.
    - Cableado estructurado UTP Cat5e/Cat6, normas T568A/T568B, PoE y switches.
    - Redes TCP/IP (IPv4, CIDR, Gateway, DNS, DHCP, NAT, puertos y VLANs).
@@ -16,6 +16,7 @@ SysForge Lab es una estación de ingeniería interactiva diseñada para formar t
    - Fundamentos de Linux (`chmod`, `systemd`, `/var/log`, procesos y almacenamiento).
    - Periféricos, impresión en red, proxies, VPN y rendimiento.
    - Metodología profesional de troubleshooting (Modelo OSI L1→L7) y exportación a Markdown.
+   - **Bloque 8 — Diccionario Completo de Comandos (Windows, AD y Linux):** 28 fichas estructuradas (sintaxis, propósito, funcionamiento interno, parámetros clave y lectura de salida) con buscador rápido por nombre o síntoma y exportación completa a `.md`.
 
 2. **Talleres Interactivos de Capa Física y Arranque**
    - **Simulador de Ponchado RJ45:** ordenamiento visual de los 8 hilos (`T568A`, `T568B` y `Cable Cruzado`), crimpado y tester virtual de continuidad pin a pin (1–8).

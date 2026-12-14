@@ -1,11 +1,9 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
   Globe,
   Monitor,
   Network,
-  RefreshCw,
   Router,
   Server,
   ShieldAlert,
@@ -34,8 +32,7 @@ interface TopologyModuleProps {
 }
 
 export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) => {
-  const { state, setSelectedNodeId, setTerminalHostId, updateNic, renewNodeDhcp } = useLab();
-  const [dhcpMsg, setDhcpMsg] = useState<string | null>(null);
+  const { state, setSelectedNodeId, setTerminalHostId, updateNic } = useLab();
 
   const conflicts = detectIpConflicts(state.nodes);
   const conflictIps = Object.keys(conflicts);
@@ -86,7 +83,6 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
         key={id}
         onClick={() => {
           setSelectedNodeId(id);
-          setDhcpMsg(null);
         }}
         className={`relative text-left p-3.5 rounded-xl border transition cursor-pointer w-full ${
           isSelected
@@ -295,23 +291,10 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
           </div>
 
           {nic.mode === 'dhcp' && selectedNode.role === 'workstation' && (
-            <div className="flex items-center justify-between gap-2 bg-[#09090b] border border-cyan-500/30 rounded-lg p-3">
-              <div className="text-xs text-zinc-300">
-                Modo DHCP activo. Solicita una nueva concesión al servidor.
-              </div>
-              <button
-                onClick={() => setDhcpMsg(renewNodeDhcp(selectedNode.id))}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shrink-0 cursor-pointer transition"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Renovar DHCP
-              </button>
-            </div>
-          )}
-
-          {dhcpMsg && (
-            <div className="text-xs font-mono p-2.5 rounded-lg bg-[#09090b] border border-purple-500/40 text-cyan-300">
-              {dhcpMsg}
+            <div className="bg-[#09090b] border border-cyan-500/30 rounded-lg p-3 text-xs text-zinc-300 leading-relaxed">
+              Modo <span className="font-mono text-cyan-300 font-semibold">DHCP</span> activo. Para renovar la concesión IPv4, abre la <strong className="text-zinc-100">Terminal</strong> y ejecuta{' '}
+              <code className="font-mono text-purple-300 bg-purple-500/10 px-1.5 py-0.5 rounded">ipconfig /release</code> y{' '}
+              <code className="font-mono text-purple-300 bg-purple-500/10 px-1.5 py-0.5 rounded">ipconfig /renew</code>.
             </div>
           )}
 

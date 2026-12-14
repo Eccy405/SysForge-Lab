@@ -84,9 +84,11 @@ export function executeCommand(
         '    arp -a                               Tabla ARP de vecinos LAN',
         '    netstat -ano                         Conexiones y puertos activos',
         '    net use [Z: \\\\SRV-FILE\\Contabilidad] Mapeo de recursos SMB',
+        '    netsh winhttp show proxy             Consulta configuración de proxy HTTP',
         '    curl <url>                           Prueba HTTP/HTTPS y proxy',
         '  SISTEMA & ACTIVE DIRECTORY:',
         '    net user [usuario]                   Consulta usuarios y estado en AD',
+        '    net stop|start <servicio>            Detiene o inicia un servicio (spooler, dhcp, dns, smb, postgresql)',
         '    gpupdate /force                      Fuerza actualización de directivas GPO',
         '    tasklist                             Lista procesos en ejecución',
         '    taskkill /pid <id>                   Finaliza un proceso por PID',
@@ -426,7 +428,62 @@ export function executeCommand(
         ].join('\n'),
       };
     }
-    return { status: 'error', output: 'Subcomando no reconocido. Usa: net use | net user <usuario>' };
+    if (sub === 'stop' || sub === 'start') {
+      const svcRaw = args[1] || '';
+      const svcKey = resolveServiceAlias(svcRaw);
+      if (!svcKey) {
+        return {
+          status: 'error',
+          output: `El nombre de servicio "${svcRaw || '<servicio>'}" no es válido.\nServicios soportados: spooler, dhcp, dns, smb, postgresql, vpn`,
+        };
+      }
+      const next = cloneState(state);
+      const svc = next.services[svcKey];
+      if (sub === 'stop') {
+        svc.status = 'stopped';
+        return {
+          status: 'warn',
+          nextState: next,
+          output: `El servicio de ${svc.name} se detuvo correctamente.`,
+        };
+      }
+      svc.status = 'running';
+      if (svcKey === 'spooler') svc.stuckJobs = 0;
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `El servicio de ${svc.name} se inició correctamente.${svcKey === 'spooler' ? ' Cola de impresión limpia.' : ''}`,
+      };
+    }
+
+    return { status: 'error', output: 'Subcomando no reconocido. Usa: net use | net user <usuario> | net stop/start <servicio>' };
+  }
+
+  // ==================== NETSH WINHTTP SHOW PROXY ====================
+  if (cmd === 'netsh') {
+    const joined = args.join(' ').toLowerCase();
+    if (joined.includes('winhttp') && joined.includes('proxy')) {
+      if (node.nic.proxyEnabled) {
+        return {
+          status: 'warn',
+          output: [
+            'Configuración actual de proxy WinHTTP:',
+            '',
+            `    Servidor(es) proxy :  ${node.nic.proxyAddress || '127.0.0.1:8888'}`,
+            '    Lista de omisión   :  (ninguna)',
+          ].join('\n'),
+        };
+      }
+      return {
+        status: 'ok',
+        output: [
+          'Configuración actual de proxy WinHTTP:',
+          '',
+          '    Acceso directo (sin servidor proxy).',
+        ].join('\n'),
+      };
+    }
+    return { status: 'error', output: 'Uso soportado: netsh winhttp show proxy' };
   }
 
   // ==================== GPUPDATE / SFC / SYSTEMINFO ====================

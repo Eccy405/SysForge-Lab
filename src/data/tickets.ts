@@ -248,7 +248,7 @@ export const TICKETS: TicketDefinition[] = [
         return { ok: true, details: `Servicio DHCP activo y PC-04 renovó IP válida (${pc4Ip}).` };
       }
       if (!dhcpUp) return { ok: false, details: 'El servicio DHCP Server en SRV-CORE sigue detenido.' };
-      return { ok: false, details: `PC-04 aún tiene dirección ${pc4Ip}. Ejecuta ipconfig /renew en PC-04 o renueva DHCP en Topología.` };
+      return { ok: false, details: `PC-04 aún tiene dirección ${pc4Ip}. Ejecuta ipconfig /release e ipconfig /renew en la Terminal de PC-04.` };
     },
   },
   {

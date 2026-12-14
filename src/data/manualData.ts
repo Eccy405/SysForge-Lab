@@ -1,3 +1,5 @@
+import { commandDictionaryToMarkdown } from './commandDictionary';
+
 export interface ManualSection {
   heading: string;
   body: string;
@@ -16,6 +18,7 @@ export interface ManualChapter {
   estimatedMin: number;
   sections: ManualSection[];
   checklist: string[];
+  isCommandDictionary?: boolean;
 }
 
 export const MANUAL_CHAPTERS: ManualChapter[] = [
@@ -254,9 +257,27 @@ net stop spooler && net start spooler -> Reiniciar el servicio de cola de impres
       'Cerrar el ticket documentando causa raíz real y validación final.',
     ],
   },
+  {
+    id: 'bloque-8-diccionario-comandos',
+    number: 8,
+    title: 'Diccionario Completo de Comandos (Windows, Active Directory y Linux)',
+    subtitle: 'Referencia completa de todos los comandos de la terminal híbrida: sintaxis, funcionamiento interno, parámetros clave y cómo interpretar la salida.',
+    level: 'Nivel 2',
+    estimatedMin: 25,
+    isCommandDictionary: true,
+    sections: [],
+    checklist: [
+      'Usar siempre comandos de solo lectura (ipconfig /all, ping, nslookup, df -h, ss -tulnp) antes de aplicar cambios.',
+      'Aislar fallas de red por capas: ipconfig -> ping Gateway -> ping 8.8.8.8 -> nslookup -> netsh winhttp show proxy.',
+      'Verificar siempre el resultado tras corregir (df -h tras rm, ipconfig tras /renew, ss -tulnp tras systemctl start).',
+    ],
+  },
 ];
 
 export function chapterToMarkdown(chapter: ManualChapter): string {
+  if (chapter.isCommandDictionary) {
+    return commandDictionaryToMarkdown();
+  }
   const lines: string[] = [
     `# Bloque ${chapter.number}: ${chapter.title}`,
     '',

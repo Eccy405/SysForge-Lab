@@ -1,0 +1,665 @@
+import type { LabState, NodeId, ServiceKey } from '../types/lab';
+import {
+  canBrowseWeb,
+  canReachLanNode,
+  detectIpConflicts,
+  maskToCidr,
+  pingTarget,
+  requestDhcpLease,
+  resolveDns,
+} from './networkEngine';
+
+export interface CommandExecutionResult {
+  output: string;
+  status: 'ok' | 'error' | 'warn' | 'info';
+  nextState?: LabState;
+  clear?: boolean;
+}
+
+function cloneState(state: LabState): LabState {
+  return JSON.parse(JSON.stringify(state)) as LabState;
+}
+
+function resolveServiceAlias(raw: string): ServiceKey | null {
+  const s = raw.toLowerCase().replace('.service', '');
+  if (s === 'dhcp' || s === 'isc-dhcp-server' || s === 'dhcpd') return 'dhcp';
+  if (s === 'dns' || s === 'bind9' || s === 'named') return 'dns';
+  if (s === 'smb' || s === 'smbd' || s === 'samba') return 'smb';
+  if (s === 'spooler' || s === 'cups' || s === 'print') return 'spooler';
+  if (s === 'postgres' || s === 'postgresql') return 'postgres';
+  if (s === 'vpn' || s === 'wg-quick@wg0' || s === 'wireguard') return 'vpn';
+  return null;
+}
+
+export function executeCommand(
+  state: LabState,
+  hostId: NodeId,
+  rawInput: string
+): CommandExecutionResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { output: '', status: 'info' };
+  }
+
+  const node = state.nodes[hostId];
+  const isLinux = hostId === 'srv-main';
+  const parts = trimmed.split(/\s+/);
+  const cmd = parts[0].toLowerCase();
+  const args = parts.slice(1);
+
+  if (cmd === 'clear' || cmd === 'cls') {
+    return { output: '', status: 'info', clear: true };
+  }
+
+  if (cmd === 'help') {
+    if (isLinux) {
+      return {
+        status: 'info',
+        output: [
+          '=== SysForge Linux Shell (SRV-CORE / Debian 12) ===',
+          '  ip a                               Muestra interfaces y direcciones IPv4',
+          '  ss -tulnp                          Lista puertos TCP/UDP en escucha',
+          '  systemctl status|start|stop|restart <svc>  Controla servicios (dhcp, dns, smbd, cups, postgresql, vpn)',
+          '  df -h                              Uso de disco por partición',
+          '  ls -lh /var/log                    Lista archivos de log y su tamaño',
+          '  rm /var/log/app-rotated.log        Elimina log rotado que llena /var',
+          '  top                                Muestra procesos activos en servidor',
+          '  tail -n 20 /var/log/syslog         Muestra últimas líneas de syslog',
+          '  chmod <modo> <archivo>             Cambia permisos de un archivo',
+          '  ping <ip|dominio>                  Prueba conectividad ICMP',
+          '  nslookup <dominio>                 Consulta resolución DNS',
+          '  clear                              Limpia la consola',
+        ].join('\n'),
+      };
+    }
+    return {
+      status: 'info',
+      output: [
+        `=== SysForge Windows Terminal (${node.name} / Windows 11 Pro) ===`,
+        '  RED:',
+        '    ipconfig [/all | /release | /renew]  Gestión de adaptador IPv4',
+        '    ping <ip|dominio>                    Prueba conectividad ICMP',
+        '    tracert <destino>                    Traza ruta de saltos L3',
+        '    nslookup <dominio>                   Resolución de nombres DNS',
+        '    arp -a                               Tabla ARP de vecinos LAN',
+        '    netstat -ano                         Conexiones y puertos activos',
+        '    net use [Z: \\\\SRV-FILE\\Contabilidad] Mapeo de recursos SMB',
+        '    curl <url>                           Prueba HTTP/HTTPS y proxy',
+        '  SISTEMA & ACTIVE DIRECTORY:',
+        '    net user [usuario]                   Consulta usuarios y estado en AD',
+        '    gpupdate /force                      Fuerza actualización de directivas GPO',
+        '    tasklist                             Lista procesos en ejecución',
+        '    taskkill /pid <id>                   Finaliza un proceso por PID',
+        '    sfc /scannow                         Verifica integridad de archivos de Windows',
+        '    systeminfo                           Resumen de hardware, OS y red',
+        '    clear / cls                          Limpia la consola',
+      ].join('\n'),
+    };
+  }
+
+  // ==================== IPCONFIG ====================
+  if (cmd === 'ipconfig') {
+    const flag = (args[0] || '').toLowerCase();
+    if (flag === '/release') {
+      const next = cloneState(state);
+      next.nodes[hostId].nic.ip = '0.0.0.0';
+      next.nodes[hostId].nic.subnetMask = '0.0.0.0';
+      next.nodes[hostId].nic.gateway = '';
+      return {
+        status: 'warn',
+        nextState: next,
+        output: `Configuración IP de Windows\n\nAdaptador de Ethernet Ethernet0:\n   Dirección IPv4 liberada (0.0.0.0).`,
+      };
+    }
+    if (flag === '/renew') {
+      const lease = requestDhcpLease(state, hostId);
+      const next = cloneState(state);
+      next.nodes[hostId].nic.mode = 'dhcp';
+      next.nodes[hostId].nic.ip = lease.ip;
+      next.nodes[hostId].nic.subnetMask = lease.subnetMask;
+      next.nodes[hostId].nic.gateway = lease.gateway;
+      next.nodes[hostId].nic.dns = lease.dns;
+      return {
+        status: lease.isApipa || lease.ip === '0.0.0.0' ? 'warn' : 'ok',
+        nextState: next,
+        output: [
+          'Configuración IP de Windows',
+          '',
+          lease.message,
+          `   Dirección IPv4. . . . . . : ${lease.ip}`,
+          `   Máscara de subred . . . . : ${lease.subnetMask}`,
+          `   Puerta de enlace predet.  : ${lease.gateway || '(ninguna)'}`,
+          `   Servidor DNS. . . . . . . : ${lease.dns || '(ninguno)'}`,
+        ].join('\n'),
+      };
+    }
+
+    const nic = node.nic;
+    if (!nic.cableConnected) {
+      return {
+        status: 'error',
+        output: `Configuración IP de Windows\n\nAdaptador de Ethernet Ethernet0:\n   Estado de los medios. . . . . . : medios desconectados`,
+      };
+    }
+    const conflicts = detectIpConflicts(state.nodes);
+    const conflictNote = conflicts[nic.ip]
+      ? `\n   [!] ALERTA: Conflicto de IP duplicada detectado (${nic.ip})`
+      : '';
+
+    if (flag === '/all') {
+      return {
+        status: conflictNote ? 'warn' : 'ok',
+        output: [
+          'Configuración IP de Windows',
+          '',
+          `   Nombre de host. . . . . . . . : ${node.name}`,
+          '   Sufijo DNS principal. . . . . : sysforge.local',
+          '',
+          'Adaptador de Ethernet Ethernet0:',
+          `   Descripción . . . . . . . . . : Intel(R) Ethernet Connection I219-LM`,
+          `   Dirección física. . . . . . . : ${nic.mac}`,
+          `   DHCP habilitado . . . . . . . : ${nic.mode === 'dhcp' ? 'Sí' : 'No'}`,
+          `   Dirección IPv4. . . . . . . . : ${nic.ip}`,
+          `   Máscara de subred . . . . . . : ${nic.subnetMask}`,
+          `   Puerta de enlace predet.. . . : ${nic.gateway || '(vacía)'}`,
+          `   Servidores DNS. . . . . . . . : ${nic.dns || '(vacío)'}`,
+          `   Proxy HTTP Manual . . . . . . : ${nic.proxyEnabled ? `ACTIVO (${nic.proxyAddress})` : 'Desactivado'}`,
+          conflictNote,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      };
+    }
+
+    return {
+      status: conflictNote ? 'warn' : 'ok',
+      output: [
+        'Configuración IP de Windows',
+        '',
+        'Adaptador de Ethernet Ethernet0:',
+        `   Dirección IPv4. . . . . . . . : ${nic.ip}`,
+        `   Máscara de subred . . . . . . : ${nic.subnetMask}`,
+        `   Puerta de enlace predet.. . . : ${nic.gateway || '(vacía)'}`,
+        conflictNote,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    };
+  }
+
+  // ==================== PING ====================
+  if (cmd === 'ping') {
+    const target = args[0];
+    if (!target) {
+      return { status: 'error', output: 'Uso: ping <dirección_ip | dominio>' };
+    }
+    const res = pingTarget(state, hostId, target);
+    if (!res.reachable) {
+      return {
+        status: 'error',
+        output: [
+          `Haciendo ping a ${target} con 32 bytes de datos:`,
+          `Fallo: ${res.reason}`,
+          '',
+          `Estadísticas de ping para ${target}:`,
+          '    Paquetes: enviados = 4, recibidos = 0, perdidos = 4 (100% perdidos)',
+        ].join('\n'),
+      };
+    }
+    const ms = res.latencyMs ?? 2;
+    const ipShow = res.targetIp ?? target;
+    return {
+      status: 'ok',
+      output: [
+        `Haciendo ping a ${target} [${ipShow}] con 32 bytes de datos:`,
+        `Respuesta desde ${ipShow}: bytes=32 tiempo=${ms}ms TTL=64`,
+        `Respuesta desde ${ipShow}: bytes=32 tiempo=${ms + 1}ms TTL=64`,
+        `Respuesta desde ${ipShow}: bytes=32 tiempo=${ms}ms TTL=64`,
+        `Respuesta desde ${ipShow}: bytes=32 tiempo=${ms}ms TTL=64`,
+        '',
+        `Estadísticas de ping para ${ipShow}:`,
+        '    Paquetes: enviados = 4, recibidos = 4, perdidos = 0 (0% perdidos)',
+      ].join('\n'),
+    };
+  }
+
+  // ==================== TRACERT ====================
+  if (cmd === 'tracert' || cmd === 'traceroute') {
+    const target = args[0];
+    if (!target) return { status: 'error', output: 'Uso: tracert <destino>' };
+    const res = pingTarget(state, hostId, target);
+    if (!res.reachable) {
+      return {
+        status: 'error',
+        output: [
+          `Traza a la dirección ${target} sobre un máximo de 30 saltos:`,
+          '  1     *        *        *     Tiempo de espera agotado para esta solicitud.',
+          `Motivo: ${res.reason}`,
+        ].join('\n'),
+      };
+    }
+    const hops = res.hops ?? [res.targetIp ?? target];
+    const lines = [`Traza a la dirección ${target} [${res.targetIp}] sobre un máximo de 30 saltos:`, ''];
+    hops.forEach((h, i) => {
+      const ms = (i + 1) * 5;
+      lines.push(`  ${i + 1}    ${ms} ms    ${ms + 1} ms    ${ms} ms  ${h}`);
+    });
+    lines.push('', 'Traza completa.');
+    return { status: 'ok', output: lines.join('\n') };
+  }
+
+  // ==================== NSLOOKUP ====================
+  if (cmd === 'nslookup') {
+    const domain = args[0];
+    if (!domain) return { status: 'error', output: 'Uso: nslookup <dominio>' };
+    const res = resolveDns(state, hostId, domain);
+    if (!res.resolved) {
+      return {
+        status: 'error',
+        output: [
+          `Servidor:  ${res.serverUsed}`,
+          `Address:   ${res.serverUsed}`,
+          '',
+          res.error || 'No se pudo resolver el dominio.',
+        ].join('\n'),
+      };
+    }
+    return {
+      status: 'ok',
+      output: [
+        `Servidor:  ${res.serverUsed === '192.168.10.10' ? 'srv-core.sysforge.local' : 'dns.public'}`,
+        `Address:   ${res.serverUsed}`,
+        '',
+        `Nombre:    ${domain}`,
+        `Address:   ${res.ip}`,
+      ].join('\n'),
+    };
+  }
+
+  // ==================== ARP -A ====================
+  if (cmd === 'arp') {
+    const lines = [
+      `Interfaz: ${node.nic.ip} --- 0x6`,
+      '  Dirección de Internet      Dirección física          Tipo',
+    ];
+    for (const other of Object.values(state.nodes)) {
+      if (other.id === hostId || other.role === 'switch') continue;
+      if (canReachLanNode(state, hostId, other.id).reachable) {
+        lines.push(`  ${other.nic.ip.padEnd(26)} ${other.nic.mac.toLowerCase().padEnd(25)} dinámico`);
+      }
+    }
+    if (lines.length === 2) {
+      lines.push('  (No se encontraron entradas ARP alcanzables en la subred local)');
+    }
+    return { status: 'info', output: lines.join('\n') };
+  }
+
+  // ==================== NETSTAT / SS ====================
+  if (cmd === 'netstat' || cmd === 'ss') {
+    const showServerPorts = isLinux;
+    if (showServerPorts) {
+      const header =
+        cmd === 'ss'
+          ? 'Netid  State   Recv-Q Send-Q Local Address:Port      Process'
+          : '  Proto  Dirección local        Estado          PID';
+      const rows = [header];
+      for (const svc of Object.values(state.services)) {
+        if (svc.status === 'running') {
+          if (cmd === 'ss') {
+            rows.push(
+              `${svc.protocol.slice(0, 3).toLowerCase().padEnd(6)} LISTEN  0      128    0.0.0.0:${String(svc.port).padEnd(15)} users:(("${svc.linuxUnit.split('.')[0]}"))`
+            );
+          } else {
+            rows.push(
+              `  ${svc.protocol.slice(0, 3).padEnd(6)} 0.0.0.0:${String(svc.port).padEnd(15)} LISTENING       1450`
+            );
+          }
+        }
+      }
+      if (state.services.postgres.status === 'stopped') {
+        rows.push('\n  [!] Nota: Puerto TCP/5432 (PostgreSQL) NO está en escucha.');
+      }
+      return { status: 'info', output: rows.join('\n') };
+    }
+    return {
+      status: 'info',
+      output: [
+        'Conexiones activas',
+        '  Proto  Dirección local        Dirección remota       Estado          PID',
+        `  TCP    ${node.nic.ip}:51422   192.168.10.10:445      ${state.services.smb.status === 'running' ? 'ESTABLISHED' : 'SYN_SENT   '}     4`,
+        `  TCP    ${node.nic.ip}:51488   192.168.10.10:5432     ${state.services.postgres.status === 'running' ? 'ESTABLISHED' : 'CLOSE_WAIT '}     2140`,
+        `  UDP    0.0.0.0:68             *:*                                    1024`,
+      ].join('\n'),
+    };
+  }
+
+  // ==================== CURL (WEB / PROXY TEST) ====================
+  if (cmd === 'curl') {
+    const rawUrl = args[0] || 'google.com';
+    const domain = rawUrl.replace(/^https?:\/\//, '').split('/')[0];
+    const web = canBrowseWeb(state, hostId, domain);
+    return {
+      status: web.ok ? 'ok' : 'error',
+      output: web.ok
+        ? `curl: Conectado a ${domain}\n${web.reason}`
+        : `curl: (7) Fallo al conectar a ${domain}\n${web.reason}`,
+    };
+  }
+
+  // ==================== NET USE / NET USER ====================
+  if (cmd === 'net') {
+    const sub = (args[0] || '').toLowerCase();
+    if (sub === 'use') {
+      const currentUser = state.adUsers.find((u) => u.username === node.assignedUser) || state.adUsers[0];
+      if (args.length === 1) {
+        const drives = Object.entries(currentUser.mappedDrives);
+        if (drives.length === 0) {
+          return { status: 'info', output: 'No hay entradas en la lista de unidades de red mapeadas.' };
+        }
+        return {
+          status: 'ok',
+          output: [
+            'Estado       Local     Remoto                         Red',
+            '-----------------------------------------------------------------------',
+            ...drives.map(([d, p]) => `OK           ${d.padEnd(9)} ${p.padEnd(30)} Microsoft Windows Network`),
+          ].join('\n'),
+        };
+      }
+      const drive = args[1].toUpperCase();
+      const share = args[2] || '';
+      if (state.services.smb.status !== 'running') {
+        return { status: 'error', output: 'Error de sistema 53: No se encontró la ruta de acceso de la red (SMB File Share detenido).' };
+      }
+      const reach = canReachLanNode(state, hostId, 'srv-main');
+      if (!reach.reachable) {
+        return { status: 'error', output: `Error de sistema 53: No se puede contactar a SRV-FILE (${reach.reason}).` };
+      }
+      if (currentUser.status === 'locked') {
+        return { status: 'error', output: `Error de sistema 1909: La cuenta ${currentUser.username} está bloqueada en Active Directory.` };
+      }
+      if (share.toLowerCase().includes('contabilidad') && !currentUser.groups.includes('Contabilidad')) {
+        return {
+          status: 'error',
+          output: `Error de sistema 5.\n\nAcceso denegado. El usuario "${currentUser.username}" no pertenece al grupo de seguridad "Contabilidad".`,
+        };
+      }
+      const next = cloneState(state);
+      const uNext = next.adUsers.find((u) => u.username === currentUser.username);
+      if (uNext) {
+        uNext.mappedDrives[drive] = share || '\\\\SRV-FILE\\Contabilidad';
+      }
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `Se ha completado el comando correctamente.\nUnidad ${drive} mapeada hacia ${share || '\\\\SRV-FILE\\Contabilidad'} como ${currentUser.username}.`,
+      };
+    }
+
+    if (sub === 'user') {
+      const targetUser = args[1]?.toLowerCase();
+      if (!targetUser) {
+        return {
+          status: 'info',
+          output: [
+            'Cuentas de usuario en \\\\SRV-CORE (SYSFORGE.LOCAL)',
+            '----------------------------------------------------------------',
+            ...state.adUsers.map(
+              (u) => `${u.username.padEnd(14)} ${u.status === 'active' ? '[ACTIVA]   ' : '[BLOQUEADA]'} Grupos: ${u.groups.join(', ')}`
+            ),
+          ].join('\n'),
+        };
+      }
+      const found = state.adUsers.find((u) => u.username.toLowerCase() === targetUser);
+      if (!found) {
+        return { status: 'error', output: `No se encuentra el nombre de usuario "${targetUser}".` };
+      }
+      return {
+        status: found.status === 'locked' ? 'warn' : 'ok',
+        output: [
+          `Nombre de usuario            ${found.username}`,
+          `Nombre completo              ${found.fullName}`,
+          `Departamento                 ${found.department}`,
+          `Cuenta activa                ${found.status === 'active' ? 'Sí' : 'No (BLOQUEADA)'}`,
+          `Intentos fallidos            ${found.failedAttempts}`,
+          `Último cambio de contraseña  ${found.lastPasswordReset}`,
+          `Grupos de seguridad          ${found.groups.join(', ')}`,
+        ].join('\n'),
+      };
+    }
+    return { status: 'error', output: 'Subcomando no reconocido. Usa: net use | net user <usuario>' };
+  }
+
+  // ==================== GPUPDATE / SFC / SYSTEMINFO ====================
+  if (cmd === 'gpupdate') {
+    const reach = canReachLanNode(state, hostId, 'srv-main');
+    if (!reach.reachable) {
+      return { status: 'error', output: `No se pudo actualizar la directiva de grupo: controlador de dominio inalcanzable (${reach.reason}).` };
+    }
+    return {
+      status: 'ok',
+      output: [
+        'Actualizando directiva...',
+        '',
+        'La actualización de directiva de equipo se completó correctamente.',
+        'La actualización de directiva de usuario se completó correctamente.',
+      ].join('\n'),
+    };
+  }
+
+  if (cmd === 'sfc') {
+    return {
+      status: 'ok',
+      output: [
+        'Iniciando examen en el sistema. Este proceso tardará algún tiempo.',
+        'Comprobación 100% completada.',
+        'Protección de recursos de Windows no encontró ninguna infracción de integridad.',
+      ].join('\n'),
+    };
+  }
+
+  if (cmd === 'systeminfo') {
+    return {
+      status: 'info',
+      output: [
+        `Nombre de host:              ${node.name}`,
+        `Nombre del sistema operativo:${node.os}`,
+        `Dominio:                     SYSFORGE.LOCAL`,
+        `Usuario asignado:            ${node.assignedUser || 'root'}`,
+        `Tarjeta de red:              Intel I219-LM (${node.nic.mac})`,
+        `Dirección IP:                ${node.nic.ip}/${maskToCidr(node.nic.subnetMask)}`,
+        `Procesos activos:            ${state.processes.filter((p) => p.hostId === hostId).length}`,
+      ].join('\n'),
+    };
+  }
+
+  // ==================== TASKLIST / TASKKILL ====================
+  if (cmd === 'tasklist') {
+    const procs = state.processes.filter((p) => p.hostId === hostId);
+    return {
+      status: 'info',
+      output: [
+        'Nombre de imagen             PID    CPU%   Memoria     Estado',
+        '===========================  =====  =====  ==========  ===============',
+        ...procs.map(
+          (p) =>
+            `${p.name.padEnd(27)}  ${String(p.pid).padEnd(5)}  ${String(p.cpuPercent + '%').padEnd(5)}  ${String(p.ramMb + ' MB').padEnd(10)}  ${p.status}`
+        ),
+      ].join('\n'),
+    };
+  }
+
+  if (cmd === 'taskkill') {
+    const pidIdx = args.findIndex((a) => a.toLowerCase() === '/pid');
+    const pidStr = pidIdx >= 0 ? args[pidIdx + 1] : args[0];
+    const pid = Number(pidStr);
+    if (!pid || Number.isNaN(pid)) {
+      return { status: 'error', output: 'Uso: taskkill /pid <numero_pid>' };
+    }
+    const target = state.processes.find((p) => p.hostId === hostId && p.pid === pid);
+    if (!target) {
+      return { status: 'error', output: `ERROR: No se encontró el proceso con PID ${pid} en ${node.name}.` };
+    }
+    if (target.critical) {
+      return { status: 'error', output: `ERROR: Acceso denegado. "${target.name}" (PID ${pid}) es un proceso crítico del sistema.` };
+    }
+    const next = cloneState(state);
+    next.processes = next.processes.filter((p) => !(p.hostId === hostId && p.pid === pid));
+    return {
+      status: 'ok',
+      nextState: next,
+      output: `CORRECTO: se terminó el proceso "${target.name}" con PID ${pid}.`,
+    };
+  }
+
+  // ==================== LINUX COMMANDS ====================
+  if (cmd === 'ip' && args[0] === 'a') {
+    return {
+      status: 'info',
+      output: [
+        '1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN',
+        '    inet 127.0.0.1/8 scope host lo',
+        `2: eth0: <BROADCAST,MULTICAST,${node.nic.cableConnected ? 'UP,LOWER_UP' : 'NO-CARRIER'}> mtu 1500 state ${node.nic.cableConnected ? 'UP' : 'DOWN'}`,
+        `    link/ether ${node.nic.mac.toLowerCase()} brd ff:ff:ff:ff:ff:ff`,
+        `    inet ${node.nic.ip}/${maskToCidr(node.nic.subnetMask)} brd 192.168.10.255 scope global eth0`,
+      ].join('\n'),
+    };
+  }
+
+  if (cmd === 'systemctl') {
+    const action = (args[0] || '').toLowerCase();
+    const svcRaw = args[1] || '';
+    const svcKey = resolveServiceAlias(svcRaw);
+    if (!svcKey) {
+      return {
+        status: 'error',
+        output: `Unit ${svcRaw || '<servicio>'} could not be found.\nServicios disponibles: dhcp, dns, smbd, cups, postgresql, vpn`,
+      };
+    }
+    const svc = state.services[svcKey];
+    if (action === 'status') {
+      return {
+        status: svc.status === 'running' ? 'ok' : 'error',
+        output: [
+          `● ${svc.linuxUnit} - ${svc.name}`,
+          `     Loaded: loaded (/lib/systemd/system/${svc.linuxUnit}; enabled)`,
+          `     Active: ${svc.status === 'running' ? 'active (running)' : 'inactive (dead)'}`,
+          `     Port:   ${svc.protocol}/${svc.port}`,
+        ].join('\n'),
+      };
+    }
+    if (action === 'start' || action === 'restart') {
+      const next = cloneState(state);
+      next.services[svcKey].status = 'running';
+      if (svcKey === 'spooler') next.services.spooler.stuckJobs = 0;
+      next.syslogLines.push(`Dec 14 11:45:00 srv-core systemd[1]: Started ${svc.name} (${svc.linuxUnit}).`);
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `[OK] Servicio ${svc.linuxUnit} (${svc.name}) -> active (running).`,
+      };
+    }
+    if (action === 'stop') {
+      const next = cloneState(state);
+      next.services[svcKey].status = 'stopped';
+      return {
+        status: 'warn',
+        nextState: next,
+        output: `[WARN] Servicio ${svc.linuxUnit} (${svc.name}) detenido.`,
+      };
+    }
+    return { status: 'error', output: 'Uso: systemctl <status|start|stop|restart> <servicio>' };
+  }
+
+  if (cmd === 'df') {
+    const lines = ['Filesystem      Size  Used Avail Use% Mounted on'];
+    for (const p of state.linuxPartitions) {
+      const avail = Math.max(0, p.sizeGb - p.usedGb);
+      const pct = Math.round((p.usedGb / p.sizeGb) * 100);
+      lines.push(
+        `${p.filesystem.padEnd(15)} ${String(p.sizeGb + 'G').padEnd(5)} ${String(p.usedGb.toFixed(1) + 'G').padEnd(5)} ${String(avail.toFixed(1) + 'G').padEnd(5)} ${String(pct + '%').padEnd(4)} ${p.mount}`
+      );
+    }
+    return {
+      status: state.linuxPartitions.some((p) => p.usedGb / p.sizeGb >= 0.95) ? 'warn' : 'ok',
+      output: lines.join('\n'),
+    };
+  }
+
+  if (cmd === 'ls') {
+    const lines = [
+      'total ' + state.linuxLogFiles.reduce((a, f) => a + f.sizeGb, 0).toFixed(1) + 'G',
+      ...state.linuxLogFiles.map(
+        (f) => `${f.permissions} 1 ${f.owner.padEnd(12)} ${String(f.sizeGb.toFixed(1) + 'G').padEnd(6)} Dec 14 11:20 ${f.path}`
+      ),
+    ];
+    return { status: 'info', output: lines.join('\n') };
+  }
+
+  if (cmd === 'rm' || cmd === 'truncate') {
+    const targetPath = args[args.length - 1] || '';
+    const fileIdx = state.linuxLogFiles.findIndex(
+      (f) => f.path === targetPath || targetPath.endsWith('app-rotated.log')
+    );
+    if (fileIdx === -1) {
+      return { status: 'error', output: `rm: no se puede borrar '${targetPath}': No existe el archivo o directorio` };
+    }
+    const targetFile = state.linuxLogFiles[fileIdx];
+    if (!targetFile.removable) {
+      return { status: 'error', output: `Operación bloqueada: ${targetFile.path} está en uso por el sistema.` };
+    }
+    const next = cloneState(state);
+    next.linuxLogFiles = next.linuxLogFiles.filter((_, idx) => idx !== fileIdx);
+    next.linuxPartitions = next.linuxPartitions.map((p) =>
+      p.mount === '/var' ? { ...p, usedGb: Math.max(4, p.usedGb - targetFile.sizeGb) } : p
+    );
+    next.syslogLines.push(`Dec 14 11:46:10 srv-core root: Removed ${targetFile.path} (${targetFile.sizeGb}G freed on /var).`);
+    return {
+      status: 'ok',
+      nextState: next,
+      output: `Archivo ${targetFile.path} eliminado. Se liberaron ${targetFile.sizeGb.toFixed(1)} GB en la partición /var.`,
+    };
+  }
+
+  if (cmd === 'top') {
+    const procs = state.processes.filter((p) => p.hostId === hostId);
+    return {
+      status: 'info',
+      output: [
+        `top - 11:42:10 up 14 days,  3:22,  1 user,  load average: 0.24, 0.18, 0.15`,
+        '  PID USER      %CPU  MEM(MB)  COMMAND',
+        ...procs.map(
+          (p) => `${String(p.pid).padStart(5)} ${p.user.padEnd(9)} ${String(p.cpuPercent.toFixed(1)).padStart(4)}  ${String(p.ramMb).padStart(7)}  ${p.name}`
+        ),
+      ].join('\n'),
+    };
+  }
+
+  if (cmd === 'tail') {
+    return {
+      status: 'info',
+      output: state.syslogLines.slice(-20).join('\n'),
+    };
+  }
+
+  if (cmd === 'chmod') {
+    if (args.length < 2) {
+      return { status: 'error', output: 'Uso: chmod <modo_octal> <ruta_archivo> (ej. chmod 640 /var/log/syslog)' };
+    }
+    const [mode, path] = args;
+    const next = cloneState(state);
+    const f = next.linuxLogFiles.find((item) => item.path === path);
+    if (f) {
+      f.permissions = mode === '755' ? '-rwxr-xr-x' : mode === '600' ? '-rw-------' : '-rw-r-----';
+    }
+    return {
+      status: 'ok',
+      nextState: next,
+      output: `Permisos de '${path}' actualizados a modo ${mode}.`,
+    };
+  }
+
+  return {
+    status: 'error',
+    output: `'${trimmed}' no se reconoce como un comando interno o externo. Escribe 'help' para ver los comandos disponibles.`,
+  };
+}

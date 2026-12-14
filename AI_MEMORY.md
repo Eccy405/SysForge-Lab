@@ -1,0 +1,125 @@
+# AI_MEMORY.md — SysForge Lab
+
+> **Memoria Técnica y Arquitectura del Motor de Simulación**
+> Proyecto: **SysForge Lab** (Academia y Laboratorio Integral de Soporte TI, Redes e Infraestructura)
+> Stack: React 19 + TypeScript + Vite + Tailwind CSS v4 + Lucide Icons (100% Client-Side Estático, listo para Vercel)
+
+---
+
+## 1. Visión y Principios de Arquitectura
+
+SysForge Lab es una estación de ingeniería TI interactiva que simula de forma determinista un entorno corporativo completo en el navegador, sin backend ni dependencias nativas.
+
+### Estética y Sistema de Diseño
+- **Fondo principal:** `#09090b` (Obsidian Dark)
+- **Superficies / Paneles:** `#12101c` (Deep Space Indigo) con bordes `#272238` / `#3b2d5c`
+- **Acentos primarios:** Púrpura neón `#9333ea` y `#a855f7`
+- **Telemetría semántica:**
+  - Verde (`#22c55e` / `emerald-400`): Enlace activo, servicio `Running`, ping exitoso, ticket resuelto.
+  - Ámbar (`#f59e0b` / `amber-400`): Advertencias, latencia, APIPA, discos casi llenos, prioridad media/alta.
+  - Cian (`#06b6d4` / `cyan-400`): Datos de red, IP/CIDR, comandos, telemetría informativa.
+  - Rojo (`#ef4444` / `rose-500`): Fallas críticas, conflictos IP, servicios detenidos, cuenta bloqueada, BSOD/errores.
+
+---
+
+## 2. Arquitectura del Estado Global (`LabState`)
+
+El estado completo del laboratorio vive en un store React centralizado (`src/context/LabContext.tsx`) con acciones deterministas puras (`src/engine/networkEngine.ts` y `src/engine/terminalEngine.ts`).
+
+### Entidades Principales (`src/types/lab.ts`)
+
+1. **`NetworkNode` (Nodos de Topología)**
+   - `router-gw` (Router / Gateway `192.168.10.1/24`, enlace WAN a Internet `8.8.8.8`, `google.com`, `whatsapp.com`, `portal.sysforge.local`)
+   - `srv-main` (Servidor Principal `SRV-CORE` — `192.168.10.10/24`, aloja AD, DHCP, DNS, SMB, Spooler, PostgreSQL, VPN y entorno Linux `/var/log`)
+   - `sw-core` (Switch Administrable L2 de 24 puertos con indicadores LED de enlace por nodo)
+   - `pc-01` a `pc-04` (Estaciones de trabajo Windows 11 Pro en dominio `SYSFORGE.LOCAL`)
+   - Cada nodo posee una `NicConfig`:
+     - `cableConnected: boolean`
+     - `mode: 'dhcp' | 'static'`
+     - `ip: string`
+     - `subnetMask: string`
+     - `gateway: string`
+     - `dns: string`
+     - `proxyEnabled: boolean`
+     - `proxyAddress: string`
+     - `mac: string`
+
+2. **`ServiceState` (Gestor de Servicios del Servidor)**
+   - `dhcp`: DHCP Server (UDP 67/68)
+   - `dns`: DNS Server (UDP/TCP 53)
+   - `smb`: SMB File Share (`\\SRV-FILE\Contabilidad`, TCP 445)
+   - `spooler`: Print Spooler (`HP-LaserJet-Oficina`, cola de impresión con jobs atascados)
+   - `postgres`: PostgreSQL Service (TCP 5432, base de datos de inventario)
+   - `vpn`: VPN Gateway (UDP 1194 / 51820)
+
+3. **`AdUser` (Mini Active Directory)**
+   - Usuarios corporativos (`mgarcia`, `jlopez`, `arojas`, `csilva`, `admin`) con:
+     - `status: 'active' | 'locked'`
+     - `failedAttempts: number`
+     - `groups: ('Contabilidad' | 'Ventas' | 'TI_Admins' | 'Impresion_Red')[]`
+     - `passwordLastReset: string`
+     - `mappedDrives: Record<string, string>` (ej. `Z:` -> `\\SRV-FILE\Contabilidad`)
+
+4. **`SystemProcess` & `EventLogEntry` & `LinuxDiskPartition`**
+   - Procesos por equipo (`pid`, `name`, `cpuPercent`, `ramMb`, `status`, `user`, `critical`) para diagnosticar fugas de CPU/RAM (`tasklist`, `taskkill /pid`, Administrador de Tareas).
+   - Logs del Visor de Eventos (`id`, `eventId`, `level`, `source`, `timestamp`, `message`, `host`).
+   - Particiones Linux en `srv-main` (`/`, `/var`, `/home`, `/boot`) con `usedPercent` y archivos de log en `/var/log/syslog` y `/var/log/app-rotated.log` (limpiables vía terminal Linux `rm /var/log/app-rotated.log` o `truncate` / `journalctl --vacuum-size`).
+
+5. **`PhysicalLabState` (Talleres de Capa Física y Arranque)**
+   - **RJ45 Simulator:** Norma objetivo (`T568A`, `T568B`, `CROSSOVER`), arreglo de 8 pines para Extremo A y Extremo B, estado de crimpado y resultado del tester de continuidad pin a pin (1..8).
+   - **BIOS / UEFI Simulator:** Orden de arranque (`bootOrder`: `['USB-FDD', 'PXE-Network', 'NVMe0-WindowsBootManager', 'DVD-ROM']`), `vtEnabled`, `tpmEnabled`, `secureBootEnabled`, `cpuTempC`, `nvmeDetected`, `saved`.
+
+6. **`TicketProgress` (Centro de Tickets y Persistencia)**
+   - 14 tickets progresivos con función `setup(state)` que inyecta la falla real en el simulador, y función `validate(state)` que verifica de forma determinista si el estudiante resolvió la causa raíz.
+   - Persistencia en `localStorage` bajo la clave `sysforge_lab_progress_v1`:
+     - Tickets completados, tiempo de resolución por ticket, rango técnico (`Aprendiz TI` -> `Soporte Nivel 1` -> `Especialista Redes` -> `Ingeniero Nivel 2` -> `Arquitecto SysForge`), exportación e importación JSON.
+
+---
+
+## 3. Reglas Deterministas del Motor de Simulación (`src/engine/networkEngine.ts`)
+
+1. **Cálculo de Subred (IPv4 + Máscara):**
+   - Conversión exacta a entero sin signo de 32 bits (`ipToInt`).
+   - Validación de formato IPv4 y máscara contigua.
+   - Dos nodos están en la misma subred L2 si y solo si `(ipA & maskA) === (ipB & maskB)` y ambos tienen `cableConnected === true`.
+2. **Detección de Conflictos IP:**
+   - Si dos o más nodos conectados comparten la misma dirección IPv4 válida (no APIPA `169.254.x.x` ni vacía), el motor marca `hasIpConflict: true` en ambos nodos y genera eventos de conflicto ARP en el Visor de Eventos.
+3. **Asignación DHCP / APIPA:**
+   - Al ejecutar `ipconfig /renew` o cambiar a modo DHCP:
+     - Si `cableConnected === false`: error de medio desconectado.
+     - Si el servicio `dhcp` en `srv-main` está `running`: asigna una IP libre del pool `192.168.10.101-150`, máscara `255.255.255.0`, gateway `192.168.10.1` y DNS `192.168.10.10`.
+     - Si el servicio `dhcp` está `stopped`: asigna APIPA `169.254.x.y` con máscara `255.255.0.0`, sin gateway ni DNS.
+4. **Enrutamiento y Salida a Internet (`canReach`):**
+   - Mismo segmento LAN: requiere cable conectado, sin conflicto IP bloqueante en origen/destino, y coincidencia de subred.
+   - Destino externo (`8.8.8.8`, `1.1.1.1`, dominios públicos): requiere que el nodo pueda alcanzar su `gateway` configurado, que el `gateway` sea `192.168.10.1` en la misma subred, y que el router tenga WAN activa.
+5. **Resolución DNS (`resolveDns`):**
+   - Requiere que el nodo tenga `dns` configurado apuntando a un servidor DNS alcanzable (`192.168.10.10` con servicio `dns === 'running'`, o DNS público `8.8.8.8`/`1.1.1.1` si tiene salida a Internet para dominios externos; los dominios `*.sysforge.local` solo los resuelve `192.168.10.10`).
+6. **Navegación Web / Proxy:**
+   - Si `proxyEnabled === true` y `proxyAddress` apunta a un proxy inexistente o caído (ej. `127.0.0.1:8888` o `10.99.99.5:3128`), las peticiones HTTP/HTTPS del navegador fallan (`ERR_PROXY_CONNECTION_FAILED`), aunque `ping` y `nslookup` funcionen.
+7. **Acceso SMB (`net use`):**
+   - Requiere servicio `smb === 'running'`, conectividad LAN con `192.168.10.10`, y que el usuario activo del equipo pertenezca al grupo requerido (`Contabilidad` para `\\SRV-FILE\Contabilidad`) y su cuenta esté `active`.
+
+---
+
+## 4. Terminal Híbrida (Salida de Abajo hacia Arriba)
+
+- Los bloques de salida se renderizan en orden cronológico invertido o anclados desde abajo hacia arriba (los resultados más recientes aparecen inmediatamente encima del prompt o empujando los anteriores hacia arriba en un flujo bottom-up con scroll natural hacia el fondo/arriba según modo, manteniendo el prompt fijo y el último comando siempre visible en la parte inferior/superior inmediata).
+- Implementaremos el diseño **bottom-up** exacto: la terminal crece de abajo hacia arriba (`flex-col-reverse` en el área de salida o historial con los eventos recientes abajo justo sobre la línea de comandos, y el historial fluyendo hacia arriba), con selector rápido de equipo (`PC-01`..`PC-04` en modo Windows CMD/PowerShell y `SRV-CORE` en modo Linux Bash).
+- Comandos soportados:
+  - **Windows / Red:** `ipconfig`, `ipconfig /all`, `ipconfig /release`, `ipconfig /renew`, `ping <dest>`, `tracert <dest>`, `nslookup <domain>`, `arp -a`, `netstat -ano`, `net use [unidad] [ruta]`, `net user [usuario]`, `gpupdate /force`, `tasklist`, `taskkill /pid <id>`, `sfc /scannow`, `systeminfo`, `curl <url>` (para probar proxy/web).
+  - **Linux (SRV-CORE):** `ip a`, `ss -tulnp`, `systemctl status <svc>`, `systemctl restart <svc>`, `systemctl start <svc>`, `systemctl stop <svc>`, `df -h`, `top`, `tail -n 20 /var/log/syslog`, `ls -lh /var/log`, `rm /var/log/app-rotated.log`, `truncate -s 0 /var/log/syslog`, `chmod <mode> <file>`.
+  - **Globales:** `help`, `clear`, historial con `ArrowUp` / `ArrowDown`.
+
+---
+
+## 5. Registro de Avances (Log de Construcción)
+
+- [x] **Fase 1:** Inicialización de repositorio Git, configuración de Vite + React + TypeScript + Tailwind CSS v4 y creación de `AI_MEMORY.md`.
+- [x] **Fase 2:** Tipos (`src/types/lab.ts`), motor de red determinista (`src/engine/networkEngine.ts`), motor de terminal híbrida (`src/engine/terminalEngine.ts`), estado base (`src/data/initialState.ts`), 14 tickets (`src/data/tickets.ts`) y contexto global con persistencia (`src/context/LabContext.tsx`).
+- [x] **Fase 3:** Módulo 1 — Manual Técnico TI Completo (`src/data/manualData.ts`, `src/components/ManualModule.tsx`) con 7 bloques y exportación Markdown.
+- [x] **Fase 4:** Módulo 2 — Talleres de Capa Física RJ45 y BIOS/UEFI (`src/components/WorkshopsModule.tsx`).
+- [x] **Fase 5:** Módulo 3 — Topología Interactiva y Editor de NICs (`src/components/TopologyModule.tsx`).
+- [x] **Fase 6:** Módulo 4 — Terminal Híbrida Windows / Linux con flujo bottom-up (`src/components/TerminalModule.tsx`).
+- [x] **Fase 7:** Módulo 5 — Consola de Administración: AD, Servicios, Visor de Eventos, Task Manager y Particiones Linux (`src/components/AdminConsoleModule.tsx`).
+- [x] **Fase 8:** Módulo 6 — Centro de Tickets con 14 escenarios, validación en vivo y persistencia JSON (`src/components/TicketCenterModule.tsx`).
+- [x] **Fase 9:** Ensamblado final (`src/App.tsx`), verificación de `npm run build`, `README.md` profesional y `git push` a GitHub.

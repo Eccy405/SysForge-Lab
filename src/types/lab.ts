@@ -1,0 +1,189 @@
+export type ModuleId =
+  | 'manual'
+  | 'workshops'
+  | 'topology'
+  | 'terminal'
+  | 'admin'
+  | 'tickets';
+
+export type NodeId =
+  | 'router-gw'
+  | 'srv-main'
+  | 'sw-core'
+  | 'pc-01'
+  | 'pc-02'
+  | 'pc-03'
+  | 'pc-04';
+
+export interface NicConfig {
+  cableConnected: boolean;
+  mode: 'dhcp' | 'static';
+  ip: string;
+  subnetMask: string;
+  gateway: string;
+  dns: string;
+  proxyEnabled: boolean;
+  proxyAddress: string;
+  mac: string;
+}
+
+export interface NetworkNode {
+  id: NodeId;
+  name: string;
+  role: 'router' | 'server' | 'switch' | 'workstation';
+  os: string;
+  assignedUser?: string;
+  switchPort?: number;
+  nic: NicConfig;
+}
+
+export type ServiceKey =
+  | 'dhcp'
+  | 'dns'
+  | 'smb'
+  | 'spooler'
+  | 'postgres'
+  | 'vpn';
+
+export interface ServiceItem {
+  key: ServiceKey;
+  name: string;
+  linuxUnit: string;
+  port: number;
+  protocol: 'TCP' | 'UDP' | 'TCP/UDP';
+  status: 'running' | 'stopped';
+  description: string;
+  stuckJobs?: number;
+}
+
+export type AdGroup = 'Contabilidad' | 'Ventas' | 'TI_Admins' | 'Impresion_Red';
+
+export interface AdUser {
+  username: string;
+  fullName: string;
+  department: string;
+  status: 'active' | 'locked';
+  failedAttempts: number;
+  groups: AdGroup[];
+  lastPasswordReset: string;
+  mappedDrives: Record<string, string>;
+}
+
+export interface SystemProcess {
+  pid: number;
+  hostId: NodeId;
+  name: string;
+  user: string;
+  cpuPercent: number;
+  ramMb: number;
+  status: 'Running' | 'High Load' | 'Not Responding';
+  critical?: boolean;
+}
+
+export interface EventLogEntry {
+  id: string;
+  timestamp: string;
+  host: string;
+  eventId: number;
+  level: 'Critical' | 'Error' | 'Warning' | 'Information';
+  source: string;
+  message: string;
+}
+
+export interface LinuxPartition {
+  mount: string;
+  filesystem: string;
+  sizeGb: number;
+  usedGb: number;
+}
+
+export interface LinuxLogFile {
+  path: string;
+  sizeGb: number;
+  permissions: string;
+  owner: string;
+  removable: boolean;
+}
+
+export type WireColor = 'WO' | 'O' | 'WG' | 'B' | 'WB' | 'G' | 'WBr' | 'Br';
+export type CableStandard = 'T568A' | 'T568B' | 'CROSSOVER';
+
+export interface Rj45State {
+  targetStandard: CableStandard;
+  endA: WireColor[];
+  endB: WireColor[];
+  crimped: boolean;
+  tested: boolean;
+  passed: boolean;
+  lastPassedStandard: CableStandard | null;
+}
+
+export interface BiosState {
+  bootOrder: string[];
+  vtEnabled: boolean;
+  tpmEnabled: boolean;
+  secureBootEnabled: boolean;
+  cpuTempC: number;
+  nvmeDetected: boolean;
+  fanProfile: 'Silent' | 'Balanced' | 'Turbo';
+  saved: boolean;
+  lastSavedAt: string | null;
+}
+
+export interface TerminalEntry {
+  id: string;
+  hostId: NodeId;
+  prompt: string;
+  command: string;
+  output: string;
+  status: 'ok' | 'error' | 'warn' | 'info';
+  timestamp: string;
+}
+
+export interface LabState {
+  nodes: Record<NodeId, NetworkNode>;
+  services: Record<ServiceKey, ServiceItem>;
+  adUsers: AdUser[];
+  processes: SystemProcess[];
+  eventLogs: EventLogEntry[];
+  linuxPartitions: LinuxPartition[];
+  linuxLogFiles: LinuxLogFile[];
+  syslogLines: string[];
+  rj45: Rj45State;
+  bios: BiosState;
+  activeTicketId: string | null;
+  ticketStartedAt: number | null;
+  selectedNodeId: NodeId;
+  terminalHostId: NodeId;
+}
+
+export interface TicketValidationResult {
+  ok: boolean;
+  details: string;
+}
+
+export interface TicketDefinition {
+  id: string;
+  code: string;
+  title: string;
+  priority: 'Crítica' | 'Alta' | 'Media' | 'Baja';
+  category: string;
+  affectedUser: string;
+  affectedHost: string;
+  symptom: string;
+  hint: string;
+  recommendedModule: ModuleId;
+  setup: (base: LabState) => LabState;
+  validate: (state: LabState) => TicketValidationResult;
+}
+
+export interface CompletedTicketRecord {
+  ticketId: string;
+  completedAt: string;
+  durationSeconds: number;
+}
+
+export interface ProgressData {
+  version: 1;
+  completed: Record<string, CompletedTicketRecord>;
+}

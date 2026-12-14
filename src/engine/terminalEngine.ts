@@ -645,35 +645,84 @@ export function executeCommand(
   if (cmd === 'ls') {
     const lines = [
       'total ' + state.linuxLogFiles.reduce((a, f) => a + f.sizeGb, 0).toFixed(1) + 'G',
-      ...state.linuxLogFiles.map(
-        (f) => `${f.permissions} 1 ${f.owner.padEnd(12)} ${String(f.sizeGb.toFixed(1) + 'G').padEnd(6)} Dec 14 11:20 ${f.path}`
-      ),
+      ...state.linuxLogFiles.map((f) => {
+        const sizeLabel = f.sizeGb === 0 ? '0B' : `${f.sizeGb.toFixed(1)}G`;
+        return `${f.permissions} 1 ${f.owner.padEnd(12)} ${sizeLabel.padEnd(6)} Dec 14 11:20 ${f.path}`;
+      }),
     ];
     return { status: 'info', output: lines.join('\n') };
   }
 
   if (cmd === 'rm' || cmd === 'truncate') {
-    const targetPath = args[args.length - 1] || '';
+    let rawTarget = '';
+    if (cmd === 'rm') {
+      rawTarget = args.find((a) => !a.startsWith('-')) || '';
+      if (!rawTarget) {
+        return { status: 'error', output: 'rm: missing operand' };
+      }
+    } else {
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === '-s') {
+          i++; // skip size value (e.g. 0)
+          continue;
+        }
+        if (args[i].startsWith('-')) continue;
+        rawTarget = args[i];
+        break;
+      }
+      if (!rawTarget) {
+        return { status: 'error', output: 'truncate: missing file operand' };
+      }
+    }
+
     const fileIdx = state.linuxLogFiles.findIndex(
-      (f) => f.path === targetPath || targetPath.endsWith('app-rotated.log')
+      (f) => f.path === rawTarget || f.path.split('/').pop() === rawTarget
     );
     if (fileIdx === -1) {
-      return { status: 'error', output: `rm: no se puede borrar '${targetPath}': No existe el archivo o directorio` };
+      return {
+        status: 'error',
+        output:
+          cmd === 'rm'
+            ? `rm: cannot remove '${rawTarget}': No such file or directory`
+            : `truncate: cannot open '${rawTarget}': No such file or directory`,
+      };
     }
+
     const targetFile = state.linuxLogFiles[fileIdx];
     if (!targetFile.removable) {
-      return { status: 'error', output: `Operación bloqueada: ${targetFile.path} está en uso por el sistema.` };
+      return {
+        status: 'error',
+        output: `Operación bloqueada: ${targetFile.path} está en uso por el sistema.`,
+      };
     }
+
+    const freedGb = targetFile.sizeGb;
     const next = cloneState(state);
-    next.linuxLogFiles = next.linuxLogFiles.filter((_, idx) => idx !== fileIdx);
+    if (cmd === 'rm') {
+      next.linuxLogFiles = next.linuxLogFiles.filter((_, idx) => idx !== fileIdx);
+    } else {
+      next.linuxLogFiles = next.linuxLogFiles.map((f, idx) =>
+        idx === fileIdx ? { ...f, sizeGb: 0 } : f
+      );
+    }
     next.linuxPartitions = next.linuxPartitions.map((p) =>
-      p.mount === '/var' ? { ...p, usedGb: Math.max(4, p.usedGb - targetFile.sizeGb) } : p
+      p.mount === '/var' ? { ...p, usedGb: Math.max(4, +(p.usedGb - freedGb).toFixed(1)) } : p
     );
-    next.syslogLines.push(`Dec 14 11:46:10 srv-core root: Removed ${targetFile.path} (${targetFile.sizeGb}G freed on /var).`);
+
+    const updatedVar = next.linuxPartitions.find((p) => p.mount === '/var');
+    const newPct = updatedVar ? Math.round((updatedVar.usedGb / updatedVar.sizeGb) * 100) : 0;
+    const actionVerb = cmd === 'rm' ? 'Removed' : 'Truncated';
+    next.syslogLines.push(
+      `Dec 14 11:46:10 srv-core root: ${actionVerb} ${targetFile.path} (${freedGb.toFixed(1)}G freed on /var -> ${newPct}%).`
+    );
+
     return {
       status: 'ok',
       nextState: next,
-      output: `Archivo ${targetFile.path} eliminado. Se liberaron ${targetFile.sizeGb.toFixed(1)} GB en la partición /var.`,
+      output:
+        cmd === 'rm'
+          ? `Archivo ${targetFile.path} eliminado. Se liberaron ${freedGb.toFixed(1)} GB en /var (uso actual: ${updatedVar?.usedGb.toFixed(1)}G / ${updatedVar?.sizeGb}G — ${newPct}%).`
+          : `Archivo ${targetFile.path} vaciado a 0B. Se liberaron ${freedGb.toFixed(1)} GB en /var (uso actual: ${updatedVar?.usedGb.toFixed(1)}G / ${updatedVar?.sizeGb}G — ${newPct}%).`,
     };
   }
 

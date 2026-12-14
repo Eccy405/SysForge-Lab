@@ -272,6 +272,91 @@ net stop spooler && net start spooler -> Reiniciar el servicio de cola de impres
       'Verificar siempre el resultado tras corregir (df -h tras rm, ipconfig tras /renew, ss -tulnp tras systemctl start).',
     ],
   },
+  {
+    id: 'bloque-9-firewalls-vlans',
+    number: 9,
+    title: 'Firewalls, VLANs y Segmentación de Red (UFW, Windows Firewall y 802.1Q)',
+    subtitle: 'Control de tráfico por puertos (Ingress/Egress), políticas ALLOW/DENY, puertos Access vs. Trunk y aislamiento de subredes.',
+    level: 'Nivel 2',
+    estimatedMin: 22,
+    sections: [
+      {
+        heading: '9.1 Firewalls de Host: Reglas Ingress/Egress, UFW y Windows Firewall',
+        body: 'Un firewall filtra paquetes según IP, protocolo (TCP/UDP) y puerto antes de entregarlos al proceso que escucha. La buena práctica corporativa aplica política por defecto DENY en entrada (Ingress) y abre explícitamente solo los puertos necesarios (22 SSH, 443 HTTPS, 3389 RDP, 5432 PostgreSQL). Un síntoma clásico de bloqueo de firewall es ver el puerto escuchando en local con "ss -tulnp", pero que los clientes externos reciban timeout o FILTERED al probar con telnet/tnc.',
+        example: {
+          title: 'Diagnóstico y apertura de puertos en Linux (UFW) y pruebas desde Windows',
+          code: `# Desde PC cliente (Windows): probar si el puerto 443 está abierto o bloqueado
+telnet 192.168.10.10 443
+tnc 192.168.10.10 -port 443
+
+# En SRV-CORE (Linux): revisar reglas activas y habilitar puerto
+ufw status
+ufw allow 443/tcp
+ufw deny 22/tcp
+ufw delete 3`,
+        },
+      },
+      {
+        heading: '9.2 VLANs IEEE 802.1Q, Puertos Access vs. Trunk y Aislamiento',
+        body: 'Las VLANs (Virtual LANs) dividen un mismo switch físico en múltiples dominios de broadcast aislados en Capa 2. Un puerto Access pertenece a una sola VLAN (ej. estaciones de trabajo en VLAN 10 - Corporativa, invitados en VLAN 30 - Invitados). Un puerto Trunk (enlace Switch ↔ Router) transporta múltiples VLANs etiquetadas con cabecera 802.1Q. Si un puesto queda por error en VLAN 30, el LED físico enciende, pero los broadcasts DHCP jamás alcanzan el servidor corporativo y el equipo cae en APIPA (169.254.x.x).',
+        example: {
+          title: 'Mapa de segmentación típico en SysForge Lab',
+          code: `VLAN 10 - Corporativa -> Estaciones de trabajo (PC-01 a PC-04), acceso a servidores vía Inter-VLAN.
+VLAN 20 - Servidores  -> SRV-CORE (AD, DHCP, DNS, SMB, PostgreSQL, Nginx).
+VLAN 30 - Invitados   -> Aislada estrictamente de VLAN 10 y VLAN 20 (sin acceso a red interna).`,
+        },
+      },
+    ],
+    checklist: [
+      'Si un servicio está RUNNING en ss -tulnp pero nadie conecta desde fuera, revisar ufw status / Windows Firewall.',
+      'Validar conectividad a nivel de puerto TCP con telnet <ip> <puerto> o tnc <ip> -port <puerto>.',
+      'Si un equipo con cable nuevo tiene LED verde pero toma APIPA 169.254.x.x, comprobar la VLAN asignada al puerto del switch.',
+      'Tras corregir la VLAN de un puerto Access, ejecutar ipconfig /release e ipconfig /renew en la estación.',
+    ],
+  },
+  {
+    id: 'bloque-10-dns-ssh-rdp-raid-backups',
+    number: 10,
+    title: 'DNS Avanzado, Acceso Remoto (SSH/RDP), RAID y Backups 3-2-1',
+    subtitle: 'Registros A/CNAME/MX/TXT, diagnóstico de SSH y Escritorio Remoto, recuperación de RAID-1 degradado y restauración de respaldos.',
+    level: 'Nivel 2',
+    estimatedMin: 24,
+    sections: [
+      {
+        heading: '10.1 Registros DNS Esenciales (A, CNAME, MX y TXT)',
+        body: 'Una zona DNS autoritativa (sysforge.local) contiene distintos tipos de registros: "A" mapea un nombre a una IPv4 (intranet.sysforge.local → 192.168.10.10); "CNAME" crea un alias hacia otro dominio (www → portal.sysforge.local); "MX" define qué servidor recibe el correo del dominio junto con una prioridad numérica; "TXT" almacena metadatos como SPF/DKIM/DMARC para validar correos legítimos.',
+        example: {
+          title: 'Consultas de verificación DNS con dig y nslookup',
+          code: `dig intranet.sysforge.local A     -> Verifica que el registro A apunte a 192.168.10.10.
+dig sysforge.local MX             -> Confirma que exista servidor de correo (mail.sysforge.local).
+dig sysforge.local TXT            -> Inspecciona registros SPF/verificación.`,
+        },
+      },
+      {
+        heading: '10.2 Acceso Remoto Seguro: SSH (TCP/22) y RDP (TCP/3389)',
+        body: 'Para administrar Linux se usa OpenSSH (puerto 22/tcp). Además de requerir el demonio sshd activo y el puerto permitido en UFW, OpenSSH rechaza llaves privadas con permisos demasiado abiertos (exige chmod 600 en id_rsa). En Windows, Escritorio Remoto (RDP) utiliza TCP/3389 y requiere dos condiciones simultáneas: el servicio RDP habilitado en el sistema y la regla 3389/tcp en ALLOW en Windows Firewall.',
+      },
+      {
+        heading: '10.3 Niveles RAID (0, 1, 5, 10), Arreglos Degradados y Estrategia 3-2-1',
+        body: 'RAID-0 (Striping) suma velocidad pero sin redundancia; RAID-1 (Mirroring) duplica los datos en 2 discos tolerando 1 fallo; RAID-5 usa paridad distribuida (mín. 3 discos, tolera 1 fallo); RAID-10 combina espejo + striping (mín. 4 discos, alto rendimiento y redundancia). Recuerda: RAID NO es backup (si alguien corrompe un archivo, la corrupción se replica al espejo al instante). Por eso se aplica la regla 3-2-1: 3 copias de los datos, en 2 medios distintos, con 1 copia fuera del sitio (off-site).',
+        example: {
+          title: 'Diagnóstico RAID-1 y recuperación de archivo corrupto desde /backups',
+          code: `mdadm --detail /dev/md0                             -> Detecta discos faulty y estado DEGRADED.
+cat /etc/app/config.json                            -> Inspecciona sintaxis corrupta.
+ls /backups                                         -> Lista archivos .tar.gz disponibles.
+tar -xzf /backups/app-config-2026-12-14.tar.gz -C / -> Restaura configuración sana.
+systemctl start app-backend                         -> Levanta nuevamente el servicio.`,
+        },
+      },
+    ],
+    checklist: [
+      'Ante fallas de una web interna específica, verificar el registro A en la Zona DNS con dig o nslookup.',
+      'Ante rebotes de correo entrante, validar la existencia y destino del registro MX con dig <dominio> MX.',
+      'En fallas SSH, comprobar las 3 capas: servicio sshd, regla UFW 22/tcp y permisos chmod 600 en la llave privada.',
+      'En RAID-1 degradado, identificar el disco fallido con mdadm --detail /dev/md0, reemplazarlo y completar el Resync.',
+      'Ante corrupción de configuración, restaurar el último .tar.gz válido desde /backups y reiniciar el servicio.',
+    ],
+  },
 ];
 
 export function chapterToMarkdown(chapter: ManualChapter): string {

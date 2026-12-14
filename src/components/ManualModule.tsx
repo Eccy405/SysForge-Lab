@@ -30,7 +30,7 @@ function downloadMarkdown(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
-const SYMPTOM_CHIPS = ['DNS', 'disco', 'puerto', 'bloqueado', 'DHCP', 'proxy', 'lento', 'permisos'];
+const SYMPTOM_CHIPS = ['DNS', 'disco', 'puerto', 'bloqueado', 'DHCP', 'proxy', 'firewall', 'raid', 'ssh', 'backup'];
 
 export const ManualModule: React.FC = () => {
   const [activeId, setActiveId] = useState<string>(MANUAL_CHAPTERS[0].id);
@@ -106,7 +106,7 @@ export const ManualModule: React.FC = () => {
               downloadMarkdown('SysForge-Lab-Manual-Completo.md', fullManualToMarkdown())
             }
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 text-xs font-medium transition cursor-pointer"
-            title="Descargar los 8 bloques completos (incluyendo el Diccionario de Comandos) en Markdown"
+            title="Descargar los 10 bloques completos (incluyendo Diccionario, Firewalls/VLANs y DNS/RAID/Backups) en Markdown"
           >
             <Download className="w-3.5 h-3.5" />
             Todo (.md)
@@ -139,7 +139,7 @@ export const ManualModule: React.FC = () => {
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-mono text-[11px] text-purple-400 font-semibold">
-                    BLOQUE 0{ch.number}
+                    BLOQUE {String(ch.number).padStart(2, '0')}
                   </span>
                   <span
                     className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
@@ -173,7 +173,7 @@ export const ManualModule: React.FC = () => {
           <div>
             <div className="flex items-center gap-2 text-xs font-mono text-purple-400 mb-1">
               <span>
-                BLOQUE 0{activeChapter.number} / 0{MANUAL_CHAPTERS.length}
+                BLOQUE {String(activeChapter.number).padStart(2, '0')} / {String(MANUAL_CHAPTERS.length).padStart(2, '0')}
               </span>
               <span>•</span>
               <span className="text-cyan-400">{activeChapter.level}</span>
@@ -187,7 +187,7 @@ export const ManualModule: React.FC = () => {
           <button
             onClick={() =>
               downloadMarkdown(
-                `SysForge-Bloque-0${activeChapter.number}.md`,
+                `SysForge-Bloque-${String(activeChapter.number).padStart(2, '0')}.md`,
                 chapterToMarkdown(activeChapter)
               )
             }

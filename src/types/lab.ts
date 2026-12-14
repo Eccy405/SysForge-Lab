@@ -15,6 +15,58 @@ export type NodeId =
   | 'pc-03'
   | 'pc-04';
 
+export type VlanId = 10 | 20 | 30;
+
+export interface SwitchPortConfig {
+  port: number;
+  nodeId: NodeId;
+  vlan: VlanId;
+  mode: 'access' | 'trunk';
+  label: string;
+}
+
+export interface FirewallRule {
+  id: string;
+  hostId: NodeId;
+  port: number;
+  protocol: 'TCP' | 'UDP';
+  action: 'ALLOW' | 'DENY';
+  comment: string;
+}
+
+export type DnsRecordType = 'A' | 'CNAME' | 'MX' | 'TXT';
+
+export interface DnsRecord {
+  id: string;
+  host: string;
+  type: DnsRecordType;
+  value: string;
+  priority?: number;
+  ttl: number;
+}
+
+export interface RaidDisk {
+  device: string;
+  model: string;
+  sizeGb: number;
+  status: 'active' | 'faulty' | 'rebuilding';
+}
+
+export interface RaidArrayState {
+  device: string;
+  level: 'RAID-1';
+  state: 'clean' | 'degraded' | 'resyncing';
+  resyncPercent: number;
+  disks: RaidDisk[];
+}
+
+export interface BackupArchive {
+  filename: string;
+  date: string;
+  sizeKb: number;
+  configPayload: string;
+}
+
 export interface NicConfig {
   cableConnected: boolean;
   mode: 'dhcp' | 'static';
@@ -34,6 +86,7 @@ export interface NetworkNode {
   os: string;
   assignedUser?: string;
   switchPort?: number;
+  rdpEnabled?: boolean;
   nic: NicConfig;
 }
 
@@ -43,7 +96,10 @@ export type ServiceKey =
   | 'smb'
   | 'spooler'
   | 'postgres'
-  | 'vpn';
+  | 'vpn'
+  | 'nginx'
+  | 'sshd'
+  | 'app-backend';
 
 export interface ServiceItem {
   key: ServiceKey;
@@ -143,6 +199,14 @@ export interface TerminalEntry {
 export interface LabState {
   nodes: Record<NodeId, NetworkNode>;
   services: Record<ServiceKey, ServiceItem>;
+  firewallRules: FirewallRule[];
+  switchPorts: SwitchPortConfig[];
+  interVlanRouting: boolean;
+  dnsZone: DnsRecord[];
+  raid: RaidArrayState;
+  backups: BackupArchive[];
+  appConfigJson: string;
+  sshKeyPermissions: string;
   adUsers: AdUser[];
   processes: SystemProcess[];
   eventLogs: EventLogEntry[];

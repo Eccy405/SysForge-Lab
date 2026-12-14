@@ -2,6 +2,8 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import type {
   AdGroup,
   BiosState,
+  DnsRecord,
+  FirewallRule,
   LabState,
   NicConfig,
   NodeId,
@@ -9,6 +11,7 @@ import type {
   Rj45State,
   ServiceKey,
   TerminalEntry,
+  VlanId,
 } from '../types/lab';
 import { createBaselineState } from '../data/initialState';
 import { TICKETS } from '../data/tickets';
@@ -36,10 +39,11 @@ export function getTechnicalRank(completedCount: number): {
   level: string;
   color: string;
 } {
-  if (completedCount >= 14) return { title: 'Arquitecto SysForge', level: 'N3 Master', color: 'text-purple-400' };
-  if (completedCount >= 10) return { title: 'Ingeniero Soporte Nivel 2', level: 'L2 Senior', color: 'text-cyan-400' };
-  if (completedCount >= 6) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-emerald-400' };
-  if (completedCount >= 3) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
+  if (completedCount >= 22) return { title: 'Arquitecto SysAdmin', level: 'L3 Master', color: 'text-purple-400' };
+  if (completedCount >= 18) return { title: 'Ingeniero Infraestructura L3', level: 'L3 Senior', color: 'text-fuchsia-400' };
+  if (completedCount >= 14) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-cyan-400' };
+  if (completedCount >= 9) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-emerald-400' };
+  if (completedCount >= 4) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
   return { title: 'Aprendiz de Infraestructura', level: 'Trainee', color: 'text-zinc-400' };
 }
 
@@ -50,6 +54,7 @@ interface LabContextValue {
   setSelectedNodeId: (id: NodeId) => void;
   setTerminalHostId: (id: NodeId) => void;
   updateNic: (nodeId: NodeId, patch: Partial<NicConfig>) => void;
+  toggleNodeRdp: (nodeId: NodeId) => void;
   renewNodeDhcp: (nodeId: NodeId) => string;
   toggleService: (key: ServiceKey) => void;
   restartService: (key: ServiceKey) => void;
@@ -59,6 +64,19 @@ interface LabContextValue {
   killProcess: (hostId: NodeId, pid: number) => void;
   updateRj45: (patch: Partial<Rj45State>) => void;
   updateBios: (patch: Partial<BiosState>) => void;
+  // v2.0 Actions
+  toggleFirewallRule: (ruleId: string) => void;
+  addFirewallRule: (rule: Omit<FirewallRule, 'id'>) => void;
+  deleteFirewallRule: (ruleId: string) => void;
+  setSwitchPortVlan: (port: number, vlan: VlanId) => void;
+  toggleInterVlanRouting: () => void;
+  upsertDnsRecord: (record: DnsRecord) => void;
+  deleteDnsRecord: (id: string) => void;
+  markRaidDiskFailed: (device: string) => void;
+  replaceRaidDisk: (device: string) => void;
+  completeRaidResync: () => void;
+  restoreBackupFile: (filename: string) => void;
+  // Tickets & Terminal
   loadTicket: (ticketId: string) => void;
   resetLab: () => void;
   completeActiveTicket: () => { ok: boolean; details: string };
@@ -84,7 +102,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prompt: 'PS C:\\Users\\mgarcia>',
       command: 'systeminfo',
       output:
-        'SysForge Lab Terminal v1.0 conectada al motor de simulación en vivo.\nEscribe "help" para consultar los comandos Windows y Linux disponibles.',
+        'SysForge Lab Terminal v2.0 conectada al motor de simulación en vivo (Red, VLANs, UFW, DNS, RAID & Backups).\nEscribe "help" para consultar los comandos Windows y Linux disponibles.',
       status: 'info',
       timestamp: nowTime(),
     },
@@ -122,6 +140,19 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const toggleNodeRdp = (nodeId: NodeId) => {
+    setState((prev) => ({
+      ...prev,
+      nodes: {
+        ...prev.nodes,
+        [nodeId]: {
+          ...prev.nodes[nodeId],
+          rdpEnabled: !prev.nodes[nodeId].rdpEnabled,
+        },
+      },
+    }));
+  };
+
   const renewNodeDhcp = (nodeId: NodeId): string => {
     let message = '';
     setState((prev) => {
@@ -152,6 +183,27 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState((prev) => {
       const current = prev.services[key];
       const nextStatus = current.status === 'running' ? 'stopped' : 'running';
+      if (key === 'app-backend' && nextStatus === 'running') {
+        try {
+          JSON.parse(prev.appConfigJson);
+        } catch {
+          return {
+            ...prev,
+            eventLogs: [
+              {
+                id: `evt-${Date.now()}`,
+                timestamp: nowTime(),
+                host: 'SRV-CORE',
+                eventId: 7024,
+                level: 'Error',
+                source: 'app-backend',
+                message: 'No se pudo iniciar App Backend API: /etc/app/config.json contiene JSON corrupto.',
+              },
+              ...prev.eventLogs,
+            ],
+          };
+        }
+      }
       return {
         ...prev,
         services: {
@@ -181,6 +233,27 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const restartService = (key: ServiceKey) => {
     setState((prev) => {
       const current = prev.services[key];
+      if (key === 'app-backend') {
+        try {
+          JSON.parse(prev.appConfigJson);
+        } catch {
+          return {
+            ...prev,
+            eventLogs: [
+              {
+                id: `evt-${Date.now()}`,
+                timestamp: nowTime(),
+                host: 'SRV-CORE',
+                eventId: 7024,
+                level: 'Error',
+                source: 'app-backend',
+                message: 'Error al reiniciar App Backend API: /etc/app/config.json está corrupto.',
+              },
+              ...prev.eventLogs,
+            ],
+          };
+        }
+      }
       return {
         ...prev,
         services: {
@@ -316,6 +389,120 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  // ==================== v2.0 ACTIONS ====================
+  const toggleFirewallRule = (ruleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      firewallRules: prev.firewallRules.map((r) =>
+        r.id === ruleId ? { ...r, action: r.action === 'ALLOW' ? 'DENY' : 'ALLOW' } : r
+      ),
+    }));
+  };
+
+  const addFirewallRule = (rule: Omit<FirewallRule, 'id'>) => {
+    setState((prev) => ({
+      ...prev,
+      firewallRules: [...prev.firewallRules, { ...rule, id: `fw-${Date.now()}` }],
+    }));
+  };
+
+  const deleteFirewallRule = (ruleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      firewallRules: prev.firewallRules.filter((r) => r.id !== ruleId),
+    }));
+  };
+
+  const setSwitchPortVlan = (port: number, vlan: VlanId) => {
+    setState((prev) => ({
+      ...prev,
+      switchPorts: prev.switchPorts.map((p) => (p.port === port ? { ...p, vlan } : p)),
+    }));
+  };
+
+  const toggleInterVlanRouting = () => {
+    setState((prev) => ({ ...prev, interVlanRouting: !prev.interVlanRouting }));
+  };
+
+  const upsertDnsRecord = (record: DnsRecord) => {
+    setState((prev) => {
+      const exists = prev.dnsZone.some((r) => r.id === record.id);
+      return {
+        ...prev,
+        dnsZone: exists
+          ? prev.dnsZone.map((r) => (r.id === record.id ? record : r))
+          : [...prev.dnsZone, record],
+      };
+    });
+  };
+
+  const deleteDnsRecord = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      dnsZone: prev.dnsZone.filter((r) => r.id !== id),
+    }));
+  };
+
+  const markRaidDiskFailed = (device: string) => {
+    setState((prev) => ({
+      ...prev,
+      raid: {
+        ...prev.raid,
+        state: 'degraded',
+        resyncPercent: 0,
+        disks: prev.raid.disks.map((d) => (d.device === device ? { ...d, status: 'faulty' } : d)),
+      },
+    }));
+  };
+
+  const replaceRaidDisk = (device: string) => {
+    setState((prev) => ({
+      ...prev,
+      raid: {
+        ...prev.raid,
+        state: 'resyncing',
+        resyncPercent: 45,
+        disks: prev.raid.disks.map((d) =>
+          d.device === device
+            ? { ...d, status: 'rebuilding', model: 'Enterprise NVMe 1TB (Nueva Unidad)' }
+            : d
+        ),
+      },
+    }));
+  };
+
+  const completeRaidResync = () => {
+    setState((prev) => ({
+      ...prev,
+      raid: {
+        ...prev.raid,
+        state: 'clean',
+        resyncPercent: 100,
+        disks: prev.raid.disks.map((d) => ({ ...d, status: 'active' })),
+      },
+      syslogLines: [
+        ...prev.syslogLines,
+        'Dec 14 14:35:00 srv-core kernel: md: md0: recovery done. Array state: clean (2/2 active).',
+      ],
+    }));
+  };
+
+  const restoreBackupFile = (filename: string) => {
+    setState((prev) => {
+      const b = prev.backups.find((item) => item.filename === filename);
+      if (!b) return prev;
+      return {
+        ...prev,
+        appConfigJson: b.configPayload,
+        syslogLines: [
+          ...prev.syslogLines,
+          `Dec 14 14:38:00 srv-core root: Restored /etc/app/config.json from /backups/${b.filename}.`,
+        ],
+      };
+    });
+  };
+
+  // ==================== TICKETS & TERMINAL ====================
   const loadTicket = (ticketId: string) => {
     const ticket = TICKETS.find((t) => t.id === ticketId);
     if (!ticket) return;
@@ -423,6 +610,7 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSelectedNodeId,
       setTerminalHostId,
       updateNic,
+      toggleNodeRdp,
       renewNodeDhcp,
       toggleService,
       restartService,
@@ -432,6 +620,17 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       killProcess,
       updateRj45,
       updateBios,
+      toggleFirewallRule,
+      addFirewallRule,
+      deleteFirewallRule,
+      setSwitchPortVlan,
+      toggleInterVlanRouting,
+      upsertDnsRecord,
+      deleteDnsRecord,
+      markRaidDiskFailed,
+      replaceRaidDisk,
+      completeRaidResync,
+      restoreBackupFile,
       loadTicket,
       resetLab,
       completeActiveTicket,

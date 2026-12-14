@@ -2,20 +2,28 @@ import React, { useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  Archive,
+  CheckCircle2,
+  Database,
+  Flame,
+  Globe,
   HardDrive,
   KeyRound,
   Lock,
   Play,
+  Plus,
+  RefreshCw,
   RotateCw,
   ScrollText,
   ServerCog,
   Square,
+  Trash2,
   Unlock,
   Users,
   XOctagon,
 } from 'lucide-react';
 import { useLab } from '../context/LabContext';
-import type { AdGroup, NodeId } from '../types/lab';
+import type { AdGroup, DnsRecordType, NodeId } from '../types/lab';
 
 const ALL_GROUPS: AdGroup[] = ['Contabilidad', 'Ventas', 'TI_Admins', 'Impresion_Red'];
 
@@ -28,11 +36,39 @@ export const AdminConsoleModule: React.FC = () => {
     resetUserPassword,
     toggleUserGroup,
     killProcess,
+    toggleFirewallRule,
+    addFirewallRule,
+    deleteFirewallRule,
+    upsertDnsRecord,
+    deleteDnsRecord,
+    markRaidDiskFailed,
+    replaceRaidDisk,
+    completeRaidResync,
+    restoreBackupFile,
   } = useLab();
 
-  const [tab, setTab] = useState<'ad' | 'services' | 'events' | 'tasks'>('ad');
+  const [tab, setTab] = useState<'ad' | 'services' | 'firewall' | 'dns' | 'raid' | 'events' | 'tasks'>('ad');
   const [taskHost, setTaskHost] = useState<NodeId>('pc-02');
   const [eventFilter, setEventFilter] = useState<string>('ALL');
+
+  // Form states for Firewall & DNS
+  const [fwHost, setFwHost] = useState<NodeId>('srv-main');
+  const [fwPort, setFwPort] = useState('443');
+  const [fwProto, setFwProto] = useState<'TCP' | 'UDP'>('TCP');
+  const [fwAction, setFwAction] = useState<'ALLOW' | 'DENY'>('ALLOW');
+  const [fwComment, setFwComment] = useState('');
+
+  const [dnsHost, setDnsHost] = useState('@');
+  const [dnsType, setDnsType] = useState<DnsRecordType>('MX');
+  const [dnsValue, setDnsValue] = useState('mail.sysforge.local');
+  const [dnsPriority, setDnsPriority] = useState('10');
+
+  let appConfigValid = true;
+  try {
+    JSON.parse(state.appConfigJson);
+  } catch {
+    appConfigValid = false;
+  }
 
   const filteredEvents = state.eventLogs.filter(
     (e) => eventFilter === 'ALL' || e.level === eventFilter
@@ -50,10 +86,13 @@ export const AdminConsoleModule: React.FC = () => {
       {/* Navegación interna de Consola Admin */}
       <div className="flex flex-wrap items-center gap-2 bg-[#12101c] border border-[#272238] rounded-xl p-3">
         {[
-          { id: 'ad', label: 'Active Directory (AD)', icon: Users },
-          { id: 'services', label: 'Gestor de Servicios', icon: ServerCog },
+          { id: 'ad', label: 'Active Directory', icon: Users },
+          { id: 'services', label: 'Servicios', icon: ServerCog },
+          { id: 'firewall', label: 'Firewall (UFW)', icon: Flame },
+          { id: 'dns', label: 'Zona DNS', icon: Globe },
+          { id: 'raid', label: 'RAID & Backups', icon: Database },
           { id: 'events', label: 'Visor de Eventos', icon: ScrollText },
-          { id: 'tasks', label: 'Admin. de Tareas & Discos', icon: Activity },
+          { id: 'tasks', label: 'Tareas & Discos', icon: Activity },
         ].map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -255,7 +294,426 @@ export const AdminConsoleModule: React.FC = () => {
         </div>
       )}
 
-      {/* ==================== 3. VISOR DE EVENTOS ==================== */}
+      {/* ==================== 3. FIREWALL (UFW / PUERTOS) ==================== */}
+      {tab === 'firewall' && (
+        <div className="bg-[#12101c] border border-[#272238] rounded-xl p-5 space-y-5">
+          <div className="pb-3 border-b border-[#272238] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-zinc-100 flex items-center gap-2">
+                <Flame className="w-4 h-4 text-amber-400" />
+                Consola de Firewall (UFW en SRV-CORE & Windows Firewall en Clientes)
+              </h2>
+              <p className="text-xs text-zinc-400">
+                El motor evalúa estas reglas antes de entregar tráfico a los puertos 22, 80, 443, 445, 3389, 5432 y 8080.
+              </p>
+            </div>
+            <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">
+              Default Ingress Policy: DENY
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="text-zinc-400 border-b border-[#272238]">
+                <tr>
+                  <th className="py-2 pr-3">Host</th>
+                  <th className="py-2 px-3">Puerto / Proto</th>
+                  <th className="py-2 px-3">Acción</th>
+                  <th className="py-2 px-3">Descripción</th>
+                  <th className="py-2 pl-3 text-right">Controles</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1e1a2d]">
+                {state.firewallRules.map((rule) => (
+                  <tr key={rule.id} className={rule.action === 'DENY' ? 'bg-rose-500/5' : ''}>
+                    <td className="py-2.5 pr-3 text-cyan-300 font-semibold">
+                      {state.nodes[rule.hostId]?.name}
+                    </td>
+                    <td className="py-2.5 px-3 text-zinc-100">
+                      {rule.port}/{rule.protocol.toLowerCase()}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          rule.action === 'ALLOW'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        }`}
+                      >
+                        {rule.action}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-zinc-400">{rule.comment}</td>
+                    <td className="py-2.5 pl-3 text-right space-x-2">
+                      <button
+                        onClick={() => toggleFirewallRule(rule.id)}
+                        className="px-2.5 py-1 rounded bg-[#09090b] hover:bg-purple-600/25 border border-[#272238] hover:border-purple-500/50 text-zinc-200 cursor-pointer transition"
+                      >
+                        Cambiar a {rule.action === 'ALLOW' ? 'DENY' : 'ALLOW'}
+                      </button>
+                      <button
+                        onClick={() => deleteFirewallRule(rule.id)}
+                        className="p-1.5 rounded bg-[#09090b] hover:bg-rose-600/20 border border-[#272238] text-zinc-400 hover:text-rose-300 cursor-pointer transition align-middle"
+                        title="Eliminar regla"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Agregar nueva regla */}
+          <div className="bg-[#09090b] border border-[#272238] rounded-xl p-4 flex flex-wrap items-end gap-3 text-xs font-mono">
+            <div>
+              <label className="block text-[10px] text-zinc-500 mb-1">Host</label>
+              <select
+                value={fwHost}
+                onChange={(e) => setFwHost(e.target.value as NodeId)}
+                className="bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-200"
+              >
+                <option value="srv-main">SRV-CORE</option>
+                <option value="pc-01">PC-01</option>
+                <option value="pc-02">PC-02</option>
+                <option value="pc-03">PC-03</option>
+                <option value="pc-04">PC-04</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-500 mb-1">Puerto</label>
+              <input
+                type="number"
+                value={fwPort}
+                onChange={(e) => setFwPort(e.target.value)}
+                className="w-24 bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-100"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-500 mb-1">Protocolo</label>
+              <select
+                value={fwProto}
+                onChange={(e) => setFwProto(e.target.value as 'TCP' | 'UDP')}
+                className="bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-200"
+              >
+                <option value="TCP">TCP</option>
+                <option value="UDP">UDP</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-500 mb-1">Acción</label>
+              <select
+                value={fwAction}
+                onChange={(e) => setFwAction(e.target.value as 'ALLOW' | 'DENY')}
+                className="bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-200"
+              >
+                <option value="ALLOW">ALLOW</option>
+                <option value="DENY">DENY</option>
+              </select>
+            </div>
+            <div className="flex-1 min-w-[160px]">
+              <label className="block text-[10px] text-zinc-500 mb-1">Comentario</label>
+              <input
+                type="text"
+                value={fwComment}
+                onChange={(e) => setFwComment(e.target.value)}
+                placeholder="Ej. Permitir HTTPS"
+                className="w-full bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-100"
+              />
+            </div>
+            <button
+              onClick={() => {
+                const portNum = Number(fwPort);
+                if (!portNum) return;
+                addFirewallRule({
+                  hostId: fwHost,
+                  port: portNum,
+                  protocol: fwProto,
+                  action: fwAction,
+                  comment: fwComment || `Regla ${fwAction} ${portNum}/${fwProto}`,
+                });
+                setFwComment('');
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold cursor-pointer transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Añadir Regla
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 4. EDITOR DE ZONA DNS ==================== */}
+      {tab === 'dns' && (
+        <div className="bg-[#12101c] border border-[#272238] rounded-xl p-5 space-y-5">
+          <div className="pb-3 border-b border-[#272238] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-zinc-100 flex items-center gap-2">
+                <Globe className="w-4 h-4 text-cyan-400" />
+                Editor de Zona DNS Autoritativa — sysforge.local
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Los comandos <code className="text-cyan-300">nslookup</code> y <code className="text-cyan-300">dig</code> consultan esta tabla en tiempo real.
+              </p>
+            </div>
+            <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300">
+              NS: srv-core.sysforge.local (192.168.10.10)
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="text-zinc-400 border-b border-[#272238]">
+                <tr>
+                  <th className="py-2 pr-3">Host / Subdominio</th>
+                  <th className="py-2 px-3">Tipo</th>
+                  <th className="py-2 px-3">Valor / Destino (editable)</th>
+                  <th className="py-2 px-3">Prioridad</th>
+                  <th className="py-2 pl-3 text-right">Eliminar</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1e1a2d]">
+                {state.dnsZone.map((rec) => (
+                  <tr key={rec.id}>
+                    <td className="py-2 pr-3 text-purple-300 font-semibold">
+                      {rec.host === '@' ? 'sysforge.local (@)' : `${rec.host}.sysforge.local`}
+                    </td>
+                    <td className="py-2 px-3">
+                      <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold">
+                        {rec.type}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3">
+                      <input
+                        type="text"
+                        value={rec.value}
+                        onChange={(e) => upsertDnsRecord({ ...rec, value: e.target.value })}
+                        className="w-full min-w-[200px] bg-[#09090b] border border-[#272238] focus:border-purple-500 rounded px-2.5 py-1 text-zinc-100 outline-none"
+                      />
+                    </td>
+                    <td className="py-2 px-3 text-zinc-400">
+                      {rec.type === 'MX' ? rec.priority ?? 10 : '—'}
+                    </td>
+                    <td className="py-2 pl-3 text-right">
+                      <button
+                        onClick={() => deleteDnsRecord(rec.id)}
+                        className="p-1.5 rounded bg-[#09090b] hover:bg-rose-600/20 border border-[#272238] text-zinc-400 hover:text-rose-300 cursor-pointer transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Agregar nuevo registro DNS */}
+          <div className="bg-[#09090b] border border-[#272238] rounded-xl p-4 flex flex-wrap items-end gap-3 text-xs font-mono">
+            <div>
+              <label className="block text-[10px] text-zinc-500 mb-1">Host (@ para raíz)</label>
+              <input
+                type="text"
+                value={dnsHost}
+                onChange={(e) => setDnsHost(e.target.value)}
+                placeholder="@ o intranet"
+                className="w-36 bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-100"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-500 mb-1">Tipo</label>
+              <select
+                value={dnsType}
+                onChange={(e) => setDnsType(e.target.value as DnsRecordType)}
+                className="bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-200"
+              >
+                <option value="A">A</option>
+                <option value="CNAME">CNAME</option>
+                <option value="MX">MX</option>
+                <option value="TXT">TXT</option>
+              </select>
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[10px] text-zinc-500 mb-1">Valor / IP / Host Destino</label>
+              <input
+                type="text"
+                value={dnsValue}
+                onChange={(e) => setDnsValue(e.target.value)}
+                placeholder="mail.sysforge.local o 192.168.10.10"
+                className="w-full bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-100"
+              />
+            </div>
+            {dnsType === 'MX' && (
+              <div>
+                <label className="block text-[10px] text-zinc-500 mb-1">Prioridad</label>
+                <input
+                  type="number"
+                  value={dnsPriority}
+                  onChange={(e) => setDnsPriority(e.target.value)}
+                  className="w-20 bg-[#12101c] border border-[#272238] rounded px-2.5 py-1.5 text-zinc-100"
+                />
+              </div>
+            )}
+            <button
+              onClick={() => {
+                if (!dnsHost.trim() || !dnsValue.trim()) return;
+                upsertDnsRecord({
+                  id: `dns-${Date.now()}`,
+                  host: dnsHost.trim(),
+                  type: dnsType,
+                  value: dnsValue.trim(),
+                  priority: dnsType === 'MX' ? Number(dnsPriority) || 10 : undefined,
+                  ttl: 3600,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold cursor-pointer transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Añadir Registro
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 5. GESTOR DE RAID & BACKUPS ==================== */}
+      {tab === 'raid' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          {/* Arreglo RAID-1 /dev/md0 */}
+          <div className="xl:col-span-7 bg-[#12101c] border border-[#272238] rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#272238]">
+              <div>
+                <h2 className="text-base font-bold text-zinc-100 flex items-center gap-2">
+                  <Database className="w-4 h-4 text-purple-400" />
+                  Arreglo de Discos {state.raid.device} ({state.raid.level})
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Espejo de redundancia en SRV-CORE. Diagnóstica con <code className="text-cyan-300">mdadm --detail /dev/md0</code>.
+                </p>
+              </div>
+              <span
+                className={`text-xs font-mono px-2.5 py-1 rounded-full font-bold border ${
+                  state.raid.state === 'clean'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : state.raid.state === 'resyncing'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : 'bg-rose-500/20 text-rose-300 border-rose-500/50'
+                }`}
+              >
+                STATE: {state.raid.state.toUpperCase()}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {state.raid.disks.map((disk) => (
+                <div
+                  key={disk.device}
+                  className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                    disk.status === 'faulty'
+                      ? 'bg-rose-500/10 border-rose-500/50'
+                      : disk.status === 'rebuilding'
+                      ? 'bg-amber-500/10 border-amber-500/40'
+                      : 'bg-[#09090b] border-[#272238]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2 font-mono text-xs">
+                      <HardDrive
+                        className={`w-4 h-4 ${
+                          disk.status === 'faulty'
+                            ? 'text-rose-400'
+                            : disk.status === 'rebuilding'
+                            ? 'text-amber-400'
+                            : 'text-emerald-400'
+                        }`}
+                      />
+                      <span className="font-bold text-zinc-100">{disk.device}</span>
+                      <span className="text-zinc-400">• {disk.sizeGb} GB</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">{disk.model}</div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {disk.status === 'active' && (
+                      <button
+                        onClick={() => markRaidDiskFailed(disk.device)}
+                        className="px-3 py-1.5 rounded-lg bg-[#12101c] hover:bg-rose-600/20 border border-[#272238] text-zinc-300 hover:text-rose-300 text-xs font-mono cursor-pointer transition"
+                      >
+                        Simular Fallo
+                      </button>
+                    )}
+                    {disk.status === 'faulty' && (
+                      <button
+                        onClick={() => replaceRaidDisk(disk.device)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer transition"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Reemplazar Unidad
+                      </button>
+                    )}
+                    {disk.status === 'rebuilding' && (
+                      <button
+                        onClick={completeRaidResync}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer transition"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Completar Resync (100%)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Backups (/backups) y /etc/app/config.json */}
+          <div className="xl:col-span-5 bg-[#12101c] border border-[#272238] rounded-xl p-5 space-y-4">
+            <div className="pb-3 border-b border-[#272238]">
+              <h3 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
+                <Archive className="w-4 h-4 text-cyan-400" />
+                Respaldos (/backups) & Configuración
+              </h3>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Restaura vía consola (<code className="text-cyan-300">tar -xzf /backups/... -C /</code>) o desde este panel.
+              </p>
+            </div>
+
+            <div
+              className={`p-3 rounded-lg border text-xs font-mono ${
+                appConfigValid
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-500/50 text-rose-300'
+              }`}
+            >
+              /etc/app/config.json: {appConfigValid ? 'JSON VÁLIDO (OK)' : 'ERROR DE SINTAXIS (CORRUPTO)'}
+            </div>
+
+            <div className="space-y-2.5">
+              {state.backups.map((b) => (
+                <div
+                  key={b.filename}
+                  className="p-3 rounded-lg bg-[#09090b] border border-[#272238] flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="font-mono min-w-0">
+                    <div className="text-cyan-300 font-semibold truncate">{b.filename}</div>
+                    <div className="text-[10px] text-zinc-500">
+                      {b.date} • {b.sizeKb} KB
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => restoreBackupFile(b.filename)}
+                    className="px-2.5 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 text-[11px] font-semibold shrink-0 cursor-pointer transition"
+                  >
+                    Restaurar
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 6. VISOR DE EVENTOS ==================== */}
       {tab === 'events' && (
         <div className="bg-[#12101c] border border-[#272238] rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#272238]">

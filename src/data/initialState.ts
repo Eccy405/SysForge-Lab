@@ -3,6 +3,23 @@ import type { LabState, WireColor } from '../types/lab';
 export const T568A_ORDER: WireColor[] = ['WG', 'G', 'WO', 'B', 'WB', 'O', 'WBr', 'Br'];
 export const T568B_ORDER: WireColor[] = ['WO', 'O', 'WG', 'B', 'WB', 'G', 'WBr', 'Br'];
 
+export const HEALTHY_APP_CONFIG = JSON.stringify(
+  {
+    service: 'sysforge-inventory-api',
+    version: '2.4.1',
+    port: 8080,
+    database: {
+      host: '127.0.0.1',
+      port: 5432,
+      name: 'sysforge_prod',
+      ssl: false,
+    },
+    logLevel: 'info',
+  },
+  null,
+  2
+);
+
 export function createBaselineState(): LabState {
   return {
     nodes: {
@@ -28,7 +45,7 @@ export function createBaselineState(): LabState {
         id: 'sw-core',
         name: 'SW-CORE-24P',
         role: 'switch',
-        os: 'SwitchOS L2',
+        os: 'SwitchOS L2/L3 802.1Q',
         nic: {
           cableConnected: true,
           mode: 'static',
@@ -66,6 +83,7 @@ export function createBaselineState(): LabState {
         os: 'Windows 11 Pro',
         assignedUser: 'mgarcia',
         switchPort: 5,
+        rdpEnabled: true,
         nic: {
           cableConnected: true,
           mode: 'dhcp',
@@ -85,6 +103,7 @@ export function createBaselineState(): LabState {
         os: 'Windows 11 Pro',
         assignedUser: 'jlopez',
         switchPort: 6,
+        rdpEnabled: true,
         nic: {
           cableConnected: true,
           mode: 'dhcp',
@@ -104,6 +123,7 @@ export function createBaselineState(): LabState {
         os: 'Windows 11 Pro',
         assignedUser: 'arojas',
         switchPort: 7,
+        rdpEnabled: true,
         nic: {
           cableConnected: true,
           mode: 'dhcp',
@@ -123,6 +143,7 @@ export function createBaselineState(): LabState {
         os: 'Windows 11 Pro',
         assignedUser: 'csilva',
         switchPort: 8,
+        rdpEnabled: true,
         nic: {
           cableConnected: true,
           mode: 'dhcp',
@@ -192,7 +213,90 @@ export function createBaselineState(): LabState {
         status: 'running',
         description: 'Túnel WireGuard para usuarios remotos.',
       },
+      nginx: {
+        key: 'nginx',
+        name: 'Nginx Web Server',
+        linuxUnit: 'nginx.service',
+        port: 443,
+        protocol: 'TCP',
+        status: 'running',
+        description: 'Proxy inverso HTTPS para intranet y aplicaciones internas.',
+      },
+      sshd: {
+        key: 'sshd',
+        name: 'OpenSSH Server',
+        linuxUnit: 'sshd.service',
+        port: 22,
+        protocol: 'TCP',
+        status: 'running',
+        description: 'Acceso administrativo remoto seguro por SSH a SRV-CORE.',
+      },
+      'app-backend': {
+        key: 'app-backend',
+        name: 'App Backend API',
+        linuxUnit: 'app-backend.service',
+        port: 8080,
+        protocol: 'TCP',
+        status: 'running',
+        description: 'Backend corporativo que depende de /etc/app/config.json.',
+      },
     },
+    firewallRules: [
+      { id: 'fw-1', hostId: 'srv-main', port: 22, protocol: 'TCP', action: 'ALLOW', comment: 'OpenSSH Admin' },
+      { id: 'fw-2', hostId: 'srv-main', port: 80, protocol: 'TCP', action: 'ALLOW', comment: 'HTTP Redirect' },
+      { id: 'fw-3', hostId: 'srv-main', port: 443, protocol: 'TCP', action: 'ALLOW', comment: 'HTTPS Intranet (Nginx)' },
+      { id: 'fw-4', hostId: 'srv-main', port: 445, protocol: 'TCP', action: 'ALLOW', comment: 'SMB File Share' },
+      { id: 'fw-5', hostId: 'srv-main', port: 5432, protocol: 'TCP', action: 'ALLOW', comment: 'PostgreSQL DB' },
+      { id: 'fw-6', hostId: 'srv-main', port: 8080, protocol: 'TCP', action: 'ALLOW', comment: 'App Backend API' },
+      { id: 'fw-7', hostId: 'pc-02', port: 3389, protocol: 'TCP', action: 'ALLOW', comment: 'Windows Remote Desktop (RDP)' },
+    ],
+    switchPorts: [
+      { port: 1, nodeId: 'router-gw', vlan: 10, mode: 'trunk', label: 'Uplink GW-CORP-01 (Trunk 10,20,30)' },
+      { port: 2, nodeId: 'srv-main', vlan: 20, mode: 'access', label: 'SRV-CORE (Servidores)' },
+      { port: 5, nodeId: 'pc-01', vlan: 10, mode: 'access', label: 'Puesto 1 — PC-01' },
+      { port: 6, nodeId: 'pc-02', vlan: 10, mode: 'access', label: 'Puesto 2 — PC-02' },
+      { port: 7, nodeId: 'pc-03', vlan: 10, mode: 'access', label: 'Puesto 3 — PC-03' },
+      { port: 8, nodeId: 'pc-04', vlan: 10, mode: 'access', label: 'Puesto 4 — PC-04' },
+    ],
+    interVlanRouting: true,
+    dnsZone: [
+      { id: 'dns-1', host: 'srv-core', type: 'A', value: '192.168.10.10', ttl: 3600 },
+      { id: 'dns-2', host: 'srv-file', type: 'A', value: '192.168.10.10', ttl: 3600 },
+      { id: 'dns-3', host: 'portal', type: 'A', value: '192.168.10.10', ttl: 3600 },
+      { id: 'dns-4', host: 'inventario', type: 'A', value: '192.168.10.10', ttl: 3600 },
+      { id: 'dns-5', host: 'intranet', type: 'A', value: '192.168.10.10', ttl: 3600 },
+      { id: 'dns-6', host: 'mail', type: 'A', value: '192.168.10.10', ttl: 3600 },
+      { id: 'dns-7', host: 'router', type: 'A', value: '192.168.10.1', ttl: 3600 },
+      { id: 'dns-8', host: 'www', type: 'CNAME', value: 'portal.sysforge.local', ttl: 3600 },
+      { id: 'dns-9', host: '@', type: 'MX', value: 'mail.sysforge.local', priority: 10, ttl: 3600 },
+      { id: 'dns-10', host: '@', type: 'TXT', value: 'v=spf1 ip4:192.168.10.10 -all', ttl: 3600 },
+    ],
+    raid: {
+      device: '/dev/md0',
+      level: 'RAID-1',
+      state: 'clean',
+      resyncPercent: 100,
+      disks: [
+        { device: '/dev/sda', model: 'Enterprise NVMe 1TB (Slot 0)', sizeGb: 1000, status: 'active' },
+        { device: '/dev/sdb', model: 'Enterprise NVMe 1TB (Slot 1)', sizeGb: 1000, status: 'active' },
+      ],
+    },
+    backups: [
+      {
+        filename: 'app-config-2026-12-10.tar.gz',
+        date: '2026-12-10 02:00',
+        sizeKb: 42,
+        configPayload: HEALTHY_APP_CONFIG,
+      },
+      {
+        filename: 'app-config-2026-12-14.tar.gz',
+        date: '2026-12-14 02:00',
+        sizeKb: 44,
+        configPayload: HEALTHY_APP_CONFIG,
+      },
+    ],
+    appConfigJson: HEALTHY_APP_CONFIG,
+    sshKeyPermissions: '-rw-------',
     adUsers: [
       {
         username: 'mgarcia',
@@ -259,6 +363,8 @@ export function createBaselineState(): LabState {
       { pid: 812, hostId: 'srv-main', name: 'systemd', user: 'root', cpuPercent: 1, ramMb: 48, status: 'Running', critical: true },
       { pid: 1204, hostId: 'srv-main', name: 'smbd', user: 'root', cpuPercent: 2, ramMb: 112, status: 'Running' },
       { pid: 1450, hostId: 'srv-main', name: 'postgres', user: 'postgres', cpuPercent: 3, ramMb: 380, status: 'Running' },
+      { pid: 1620, hostId: 'srv-main', name: 'nginx', user: 'www-data', cpuPercent: 2, ramMb: 96, status: 'Running' },
+      { pid: 1710, hostId: 'srv-main', name: 'sshd', user: 'root', cpuPercent: 1, ramMb: 32, status: 'Running' },
     ],
     eventLogs: [
       {
@@ -296,6 +402,7 @@ export function createBaselineState(): LabState {
       'Dec 14 10:10:02 srv-core systemd[1]: Started BIND Domain Name Server.',
       'Dec 14 10:10:04 srv-core smbd[1204]: Samba SMB3 daemon listening on 0.0.0.0:445.',
       'Dec 14 10:10:06 srv-core postgres[1450]: database system is ready to accept connections on port 5432.',
+      'Dec 14 10:10:08 srv-core nginx[1620]: nginx HTTPS worker listening on 0.0.0.0:443.',
       'Dec 14 10:14:20 srv-core kernel: [142.31] eth0: Link is Up - 1Gbps/Full - flow control rx/tx.',
     ],
     rj45: {

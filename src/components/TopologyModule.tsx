@@ -19,20 +19,29 @@ import {
   canReachLanNode,
   detectIpConflicts,
   getNodeHealth,
+  getNodeVlan,
   isApipa,
   isValidIpv4,
   isValidSubnetMask,
   maskToCidr,
   resolveDns,
 } from '../engine/networkEngine';
-import type { ModuleId, NodeId } from '../types/lab';
+import type { ModuleId, NodeId, VlanId } from '../types/lab';
 
 interface TopologyModuleProps {
   onNavigate?: (mod: ModuleId) => void;
 }
 
 export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) => {
-  const { state, setSelectedNodeId, setTerminalHostId, updateNic } = useLab();
+  const {
+    state,
+    setSelectedNodeId,
+    setTerminalHostId,
+    updateNic,
+    toggleNodeRdp,
+    setSwitchPortVlan,
+    toggleInterVlanRouting,
+  } = useLab();
 
   const conflicts = detectIpConflicts(state.nodes);
   const conflictIps = Object.keys(conflicts);
@@ -153,6 +162,23 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
               PROXY
             </span>
           )}
+          {(() => {
+            const vlan = getNodeVlan(state, id);
+            if (!vlan || node.role === 'router' || node.role === 'switch') return null;
+            return (
+              <span
+                className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
+                  vlan === 30
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : vlan === 20
+                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                }`}
+              >
+                VLAN {vlan}
+              </span>
+            );
+          })()}
         </div>
       </button>
     );
@@ -223,6 +249,73 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
           {/* Estaciones de Trabajo */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {(['pc-01', 'pc-02', 'pc-03', 'pc-04'] as NodeId[]).map(renderNodeCard)}
+          </div>
+        </div>
+
+        {/* Switch Gestionable con VLANs (IEEE 802.1Q) */}
+        <div className="mt-2 bg-[#09090b] border border-[#272238] rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#221d33]">
+            <div>
+              <h3 className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
+                Switch Gestionable SW-CORE-24P — Tabla de Puertos y VLANs (802.1Q)
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                VLAN 30 (Invitados) está aislada de los servidores corporativos y del DHCP.
+              </p>
+            </div>
+            <button
+              onClick={toggleInterVlanRouting}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border cursor-pointer transition ${
+                state.interVlanRouting
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+              }`}
+            >
+              Inter-VLAN (10↔20): {state.interVlanRouting ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="text-zinc-500 border-b border-[#221d33]">
+                <tr>
+                  <th className="py-1.5 pr-3">Puerto</th>
+                  <th className="py-1.5 px-2">Equipo</th>
+                  <th className="py-1.5 px-2">Modo</th>
+                  <th className="py-1.5 pl-2 text-right">VLAN Asignada</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1a1626]">
+                {state.switchPorts.map((sp) => (
+                  <tr key={sp.port}>
+                    <td className="py-2 pr-3 text-purple-300 font-bold">Gi0/{sp.port}</td>
+                    <td className="py-2 px-2 text-zinc-200">{sp.label}</td>
+                    <td className="py-2 px-2 text-zinc-400 uppercase text-[10px]">{sp.mode}</td>
+                    <td className="py-2 pl-2 text-right">
+                      {sp.mode === 'trunk' ? (
+                        <span className="text-[11px] text-cyan-300">Trunk (10, 20, 30)</span>
+                      ) : (
+                        <select
+                          value={sp.vlan}
+                          onChange={(e) => setSwitchPortVlan(sp.port, Number(e.target.value) as VlanId)}
+                          className={`bg-[#12101c] border rounded px-2 py-1 text-[11px] font-mono outline-none cursor-pointer ${
+                            sp.vlan === 30
+                              ? 'border-rose-500/60 text-rose-300'
+                              : sp.vlan === 20
+                              ? 'border-cyan-500/50 text-cyan-300'
+                              : 'border-emerald-500/50 text-emerald-300'
+                          }`}
+                        >
+                          <option value={10}>VLAN 10 - Corporativa</option>
+                          <option value={20}>VLAN 20 - Servidores</option>
+                          <option value={30}>VLAN 30 - Invitados</option>
+                        </select>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -394,6 +487,30 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
                   className="w-full bg-[#12101c] border border-amber-500/40 rounded-lg px-3 py-1.5 text-xs font-mono text-amber-200 outline-none"
                 />
               )}
+            </div>
+          )}
+
+          {/* Escritorio Remoto (RDP 3389) */}
+          {selectedNode.role === 'workstation' && (
+            <div className="bg-[#09090b] border border-[#272238] rounded-lg p-3.5 flex items-center justify-between">
+              <div>
+                <span className="text-xs font-semibold text-zinc-200 block">
+                  Escritorio Remoto Windows (RDP — TCP/3389)
+                </span>
+                <span className="text-[11px] text-zinc-500">
+                  Permite conexiones remotas entrantes (requiere también regla ALLOW en Firewall).
+                </span>
+              </div>
+              <button
+                onClick={() => toggleNodeRdp(selectedNode.id)}
+                className={`px-3 py-1 rounded-md text-[11px] font-mono font-bold cursor-pointer transition shrink-0 ${
+                  selectedNode.rdpEnabled
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                    : 'bg-rose-500/20 text-rose-300 border border-rose-500/50'
+                }`}
+              >
+                {selectedNode.rdpEnabled ? 'HABILITADO' : 'DESHABILITADO'}
+              </button>
             </div>
           )}
         </div>

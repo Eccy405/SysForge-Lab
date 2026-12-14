@@ -1,9 +1,5 @@
-import type { LabState, NetworkNode, NodeId } from '../types/lab';
+import type { DnsRecordType, LabState, NetworkNode, NodeId, VlanId } from '../types/lab';
 
-/**
- * Convierte una dirección IPv4 válida a entero sin signo de 32 bits.
- * Devuelve null si el formato no es válido.
- */
 export function ipToInt(ip: string): number | null {
   const trimmed = ip.trim();
   const parts = trimmed.split('.');
@@ -54,9 +50,38 @@ export function sameSubnet(ipA: string, maskA: string, ipB: string, maskB: strin
   return ((a & mA) >>> 0) === ((b & mA) >>> 0) && ((a & mB) >>> 0) === ((b & mB) >>> 0);
 }
 
-/**
- * Devuelve un mapa de IP -> NodeId[] para todas las IPs duplicadas activas.
- */
+export function getNodeVlan(state: LabState, nodeId: NodeId): VlanId | null {
+  const port = state.switchPorts.find((p) => p.nodeId === nodeId);
+  return port ? port.vlan : null;
+}
+
+export function areVlansCompatible(state: LabState, fromId: NodeId, toId: NodeId): { ok: boolean; reason: string } {
+  if (fromId === toId) return { ok: true, reason: 'Local' };
+  const portA = state.switchPorts.find((p) => p.nodeId === fromId);
+  const portB = state.switchPorts.find((p) => p.nodeId === toId);
+  if (!portA || !portB) return { ok: true, reason: 'Direct' };
+  if (portA.mode === 'trunk' || portB.mode === 'trunk') return { ok: true, reason: 'Trunk 802.1Q' };
+  if (portA.vlan === portB.vlan) return { ok: true, reason: `Misma VLAN ${portA.vlan}` };
+
+  // VLAN 30 (Invitados) siempre está aislada de las VLANs corporativas (10 y 20)
+  if (portA.vlan === 30 || portB.vlan === 30) {
+    return {
+      ok: false,
+      reason: `Aislamiento VLAN 802.1Q: puerto Gi0/${portA.port} (VLAN ${portA.vlan}) no tiene comunicación hacia Gi0/${portB.port} (VLAN ${portB.vlan}).`,
+    };
+  }
+
+  // Entre VLAN 10 (Corporativa) y VLAN 20 (Servidores) requiere enrutamiento inter-VLAN
+  if (!state.interVlanRouting) {
+    return {
+      ok: false,
+      reason: `Enrutamiento Inter-VLAN deshabilitado entre VLAN ${portA.vlan} y VLAN ${portB.vlan}.`,
+    };
+  }
+
+  return { ok: true, reason: 'Inter-VLAN Routing OK' };
+}
+
 export function detectIpConflicts(nodes: Record<NodeId, NetworkNode>): Record<string, NodeId[]> {
   const ipMap: Record<string, NodeId[]> = {};
   for (const node of Object.values(nodes)) {
@@ -111,20 +136,6 @@ const EXTERNAL_HOSTS: Record<string, string> = {
   'cloudflare.com': '104.16.132.229',
 };
 
-const INTERNAL_DOMAINS: Record<string, string> = {
-  'srv-core': '192.168.10.10',
-  'srv-core.sysforge.local': '192.168.10.10',
-  'srv-file': '192.168.10.10',
-  'srv-file.sysforge.local': '192.168.10.10',
-  'inventario.sysforge.local': '192.168.10.10',
-  'portal.sysforge.local': '192.168.10.10',
-  'router.sysforge.local': '192.168.10.1',
-  'pc-01.sysforge.local': '192.168.10.101',
-  'pc-02.sysforge.local': '192.168.10.102',
-  'pc-03.sysforge.local': '192.168.10.103',
-  'pc-04.sysforge.local': '192.168.10.104',
-};
-
 export function canReachLanNode(state: LabState, fromId: NodeId, toId: NodeId): ReachabilityResult {
   const src = state.nodes[fromId];
   const dst = state.nodes[toId];
@@ -138,6 +149,10 @@ export function canReachLanNode(state: LabState, fromId: NodeId, toId: NodeId): 
   }
   if (fromId === toId) {
     return { reachable: true, reason: 'Loopback local', latencyMs: 1, targetIp: src.nic.ip, hops: [src.nic.ip] };
+  }
+  const vlanCheck = areVlansCompatible(state, fromId, toId);
+  if (!vlanCheck.ok) {
+    return { reachable: false, reason: vlanCheck.reason };
   }
   if (nodeHasIpConflict(state, fromId)) {
     return { reachable: false, reason: `Conflicto de IP duplicada (${src.nic.ip}) detectado en la red LAN.` };
@@ -202,13 +217,19 @@ export function canReachInternet(state: LabState, fromId: NodeId): ReachabilityR
 export interface DnsResult {
   resolved: boolean;
   ip?: string;
+  records?: { type: DnsRecordType; name: string; value: string; priority?: number; ttl: number }[];
   serverUsed: string;
   error?: string;
 }
 
-export function resolveDns(state: LabState, fromId: NodeId, domain: string): DnsResult {
+export function queryDnsZone(
+  state: LabState,
+  fromId: NodeId,
+  domain: string,
+  recordType: DnsRecordType = 'A'
+): DnsResult {
   const src = state.nodes[fromId];
-  const cleanDomain = domain.trim().toLowerCase();
+  const cleanDomain = domain.trim().toLowerCase().replace(/\.$/, '');
   const dnsIp = src.nic.dns.trim();
 
   if (!src.nic.cableConnected) {
@@ -220,13 +241,15 @@ export function resolveDns(state: LabState, fromId: NodeId, domain: string): Dns
 
   // Caso 1: DNS apunta al servidor interno 192.168.10.10
   if (dnsIp === state.nodes['srv-main'].nic.ip) {
-    const reachSrv = canReachLanNode(state, fromId, 'srv-main');
-    if (!reachSrv.reachable) {
-      return {
-        resolved: false,
-        serverUsed: dnsIp,
-        error: `DNS request timed out: no se puede alcanzar ${dnsIp} (${reachSrv.reason})`,
-      };
+    if (fromId !== 'srv-main') {
+      const reachSrv = canReachLanNode(state, fromId, 'srv-main');
+      if (!reachSrv.reachable) {
+        return {
+          resolved: false,
+          serverUsed: dnsIp,
+          error: `DNS request timed out: no se puede alcanzar ${dnsIp} (${reachSrv.reason})`,
+        };
+      }
     }
     if (state.services.dns.status !== 'running') {
       return {
@@ -235,17 +258,76 @@ export function resolveDns(state: LabState, fromId: NodeId, domain: string): Dns
         error: `DNS request timed out: el servicio DNS Server en ${dnsIp} está detenido.`,
       };
     }
-    if (INTERNAL_DOMAINS[cleanDomain]) {
-      return { resolved: true, ip: INTERNAL_DOMAINS[cleanDomain], serverUsed: dnsIp };
+
+    // Buscar en la zona interna sysforge.local
+    const isInternalZone = cleanDomain === 'sysforge.local' || cleanDomain.endsWith('.sysforge.local') || !cleanDomain.includes('.');
+    if (isInternalZone) {
+      const hostKey =
+        cleanDomain === 'sysforge.local'
+          ? '@'
+          : cleanDomain.endsWith('.sysforge.local')
+          ? cleanDomain.replace(/\.sysforge\.local$/, '')
+          : cleanDomain;
+
+      const exactMatches = state.dnsZone.filter(
+        (r) => r.host.toLowerCase() === hostKey && r.type === recordType
+      );
+      if (exactMatches.length > 0) {
+        return {
+          resolved: true,
+          ip: recordType === 'A' ? exactMatches[0].value : undefined,
+          records: exactMatches.map((r) => ({
+            type: r.type,
+            name: r.host === '@' ? 'sysforge.local' : `${r.host}.sysforge.local`,
+            value: r.value,
+            priority: r.priority,
+            ttl: r.ttl,
+          })),
+          serverUsed: dnsIp,
+        };
+      }
+
+      // Resolver CNAME si se pidió A
+      if (recordType === 'A') {
+        const cname = state.dnsZone.find((r) => r.host.toLowerCase() === hostKey && r.type === 'CNAME');
+        if (cname) {
+          const targetHost = cname.value.toLowerCase().replace(/\.sysforge\.local$/, '');
+          const targetA = state.dnsZone.find((r) => r.host.toLowerCase() === targetHost && r.type === 'A');
+          if (targetA) {
+            return {
+              resolved: true,
+              ip: targetA.value,
+              records: [
+                { type: 'CNAME', name: `${hostKey}.sysforge.local`, value: cname.value, ttl: cname.ttl },
+                { type: 'A', name: cname.value, value: targetA.value, ttl: targetA.ttl },
+              ],
+              serverUsed: dnsIp,
+            };
+          }
+        }
+      }
+
+      return {
+        resolved: false,
+        serverUsed: dnsIp,
+        error: `*** ${dnsIp} no encontró registro ${recordType} para ${cleanDomain}: NXDOMAIN / NOANSWER`,
+      };
     }
-    if (EXTERNAL_HOSTS[cleanDomain]) {
-      // El DNS interno reenvía a WAN si el servidor llega al router
+
+    // Dominio externo reenviado
+    if (recordType === 'A' && EXTERNAL_HOSTS[cleanDomain]) {
       const srvWan = canReachInternet(state, 'srv-main');
       if (!srvWan.reachable) {
         return { resolved: false, serverUsed: dnsIp, error: 'SERVFAIL: el servidor DNS interno no tiene salida a Internet.' };
       }
-      return { resolved: true, ip: EXTERNAL_HOSTS[cleanDomain], serverUsed: dnsIp };
+      return {
+        resolved: true,
+        ip: EXTERNAL_HOSTS[cleanDomain],
+        records: [{ type: 'A', name: cleanDomain, value: EXTERNAL_HOSTS[cleanDomain], ttl: 300 }],
+        serverUsed: dnsIp,
+      };
     }
+
     return { resolved: false, serverUsed: dnsIp, error: `*** ${dnsIp} no encontró ${cleanDomain}: Non-existent domain` };
   }
 
@@ -255,8 +337,13 @@ export function resolveDns(state: LabState, fromId: NodeId, domain: string): Dns
     if (!wan.reachable) {
       return { resolved: false, serverUsed: dnsIp, error: `DNS request timed out (${dnsIp} inalcanzable).` };
     }
-    if (EXTERNAL_HOSTS[cleanDomain]) {
-      return { resolved: true, ip: EXTERNAL_HOSTS[cleanDomain], serverUsed: dnsIp };
+    if (recordType === 'A' && EXTERNAL_HOSTS[cleanDomain]) {
+      return {
+        resolved: true,
+        ip: EXTERNAL_HOSTS[cleanDomain],
+        records: [{ type: 'A', name: cleanDomain, value: EXTERNAL_HOSTS[cleanDomain], ttl: 300 }],
+        serverUsed: dnsIp,
+      };
     }
     return {
       resolved: false,
@@ -265,11 +352,157 @@ export function resolveDns(state: LabState, fromId: NodeId, domain: string): Dns
     };
   }
 
-  // Caso 3: DNS apunta a una IP inexistente o errónea
   return {
     resolved: false,
     serverUsed: dnsIp,
     error: `DNS request timed out: el servidor DNS ${dnsIp} no responde en el puerto UDP/53.`,
+  };
+}
+
+export function resolveDns(state: LabState, fromId: NodeId, domain: string): DnsResult {
+  return queryDnsZone(state, fromId, domain, 'A');
+}
+
+export function checkFirewallPort(
+  state: LabState,
+  hostId: NodeId,
+  port: number,
+  protocol: 'TCP' | 'UDP' = 'TCP'
+): { allowed: boolean; ruleComment: string } {
+  const rules = state.firewallRules.filter(
+    (r) => r.hostId === hostId && r.port === port && r.protocol === protocol
+  );
+  if (rules.length === 0) {
+    // Política por defecto segura para puertos gestionados si no hay regla ALLOW
+    return { allowed: false, ruleComment: 'Default Policy (DENY)' };
+  }
+  const latest = rules[rules.length - 1];
+  return { allowed: latest.action === 'ALLOW', ruleComment: latest.comment || latest.action };
+}
+
+export interface TcpTestResult {
+  open: boolean;
+  status: 'OPEN' | 'FILTERED' | 'REFUSED' | 'UNREACHABLE';
+  targetIp: string;
+  port: number;
+  message: string;
+}
+
+export function testTcpConnection(
+  state: LabState,
+  fromId: NodeId,
+  targetRaw: string,
+  port: number
+): TcpTestResult {
+  let targetIp = targetRaw.trim();
+  if (!isValidIpv4(targetIp)) {
+    const dns = resolveDns(state, fromId, targetIp);
+    if (!dns.resolved || !dns.ip) {
+      return {
+        open: false,
+        status: 'UNREACHABLE',
+        targetIp,
+        port,
+        message: `No se pudo resolver el host ${targetRaw}: ${dns.error}`,
+      };
+    }
+    targetIp = dns.ip;
+  }
+
+  const targetNode = findNodeByIp(state, targetIp);
+  if (!targetNode) {
+    return {
+      open: false,
+      status: 'UNREACHABLE',
+      targetIp,
+      port,
+      message: `No se pudo conectar a ${targetIp}:${port} (host no encontrado en la red simulada).`,
+    };
+  }
+
+  if (fromId !== targetNode.id) {
+    const reach = canReachLanNode(state, fromId, targetNode.id);
+    if (!reach.reachable) {
+      return {
+        open: false,
+        status: 'UNREACHABLE',
+        targetIp,
+        port,
+        message: `Fallo de red hacia ${targetIp}:${port} — ${reach.reason}`,
+      };
+    }
+  }
+
+  // 1. Verificar Firewall primero (si bloquea -> timeout / FILTERED incluso si el servicio está arriba)
+  if ([22, 80, 443, 3389, 5432, 8080, 445].includes(port)) {
+    const fw = checkFirewallPort(state, targetNode.id, port, 'TCP');
+    if (!fw.allowed) {
+      return {
+        open: false,
+        status: 'FILTERED',
+        targetIp,
+        port,
+        message: `Connection timed out hacia ${targetIp}:${port} — Bloqueado por Firewall (${fw.ruleComment}).`,
+      };
+    }
+  }
+
+  // 2. Verificar si el servicio correspondiente está corriendo
+  if (targetNode.id === 'srv-main') {
+    const svc = Object.values(state.services).find((s) => s.port === port);
+    if (svc && svc.status === 'running') {
+      return {
+        open: true,
+        status: 'OPEN',
+        targetIp,
+        port,
+        message: `Conexión TCP exitosa a ${targetIp}:${port} (${svc.name} escuchando y permitido por Firewall).`,
+      };
+    }
+    if (port === 80 && state.services.nginx.status === 'running') {
+      return {
+        open: true,
+        status: 'OPEN',
+        targetIp,
+        port,
+        message: `Conexión TCP exitosa a ${targetIp}:80 (Nginx HTTP).`,
+      };
+    }
+    return {
+      open: false,
+      status: 'REFUSED',
+      targetIp,
+      port,
+      message: `Connection refused en ${targetIp}:${port} — El firewall permite el tráfico, pero ningún servicio escucha en el puerto.`,
+    };
+  }
+
+  // Estación de trabajo (RDP 3389)
+  if (targetNode.role === 'workstation' && port === 3389) {
+    if (targetNode.rdpEnabled) {
+      return {
+        open: true,
+        status: 'OPEN',
+        targetIp,
+        port,
+        message: `Conexión TCP exitosa a ${targetIp}:3389 (Escritorio Remoto RDP activo y permitido por Firewall).`,
+      };
+    }
+    return {
+      open: false,
+      status: 'REFUSED',
+      targetIp,
+      port,
+      message: `Connection refused en ${targetIp}:3389 — El servicio Escritorio Remoto (RDP) está deshabilitado en ${targetNode.name}.`,
+    };
+  }
+
+  return {
+    open: false,
+    status: 'REFUSED',
+    targetIp,
+    port,
+    message: `Connection refused en ${targetIp}:${port}.`,
   };
 }
 
@@ -298,7 +531,6 @@ export function pingTarget(state: LabState, fromId: NodeId, target: string): Rea
     return canReachLanNode(state, fromId, lanNode.id);
   }
 
-  // Destino externo
   const wan = canReachInternet(state, fromId);
   if (!wan.reachable) {
     return wan;
@@ -312,9 +544,6 @@ export function pingTarget(state: LabState, fromId: NodeId, target: string): Rea
   };
 }
 
-/**
- * Verifica si un equipo puede navegar por HTTP/HTTPS (valida Red + DNS + Proxy).
- */
 export function canBrowseWeb(state: LabState, fromId: NodeId, domain = 'google.com'): { ok: boolean; reason: string } {
   const node = state.nodes[fromId];
   if (!node.nic.cableConnected) {
@@ -326,7 +555,21 @@ export function canBrowseWeb(state: LabState, fromId: NodeId, domain = 'google.c
       reason: `ERR_PROXY_CONNECTION_FAILED: el navegador intenta salir por el proxy manual ${node.nic.proxyAddress || '(sin dirección)'} que rechaza conexiones.`,
     };
   }
-  const dns = resolveDns(state, fromId, domain);
+
+  // Si es URL interna (192.168.10.10 o *.sysforge.local), verificar también Firewall 443 y Nginx
+  const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  const [hostOnly, portStr] = clean.split(':');
+  const port = portStr ? Number(portStr) : 443;
+
+  if (hostOnly === '192.168.10.10' || hostOnly.endsWith('.sysforge.local')) {
+    const tcp = testTcpConnection(state, fromId, hostOnly, port);
+    if (!tcp.open) {
+      return { ok: false, reason: tcp.message };
+    }
+    return { ok: true, reason: `HTTP/2 200 OK (${hostOnly}:${port})` };
+  }
+
+  const dns = resolveDns(state, fromId, hostOnly);
   if (!dns.resolved) {
     return { ok: false, reason: `DNS_PROBE_FINISHED_NXDOMAIN: ${dns.error}` };
   }
@@ -334,12 +577,9 @@ export function canBrowseWeb(state: LabState, fromId: NodeId, domain = 'google.c
   if (!wan.reachable) {
     return { ok: false, reason: `ERR_CONNECTION_TIMED_OUT: ${wan.reason}` };
   }
-  return { ok: true, reason: `HTTP/2 200 OK (${domain} -> ${dns.ip})` };
+  return { ok: true, reason: `HTTP/2 200 OK (${hostOnly} -> ${dns.ip})` };
 }
 
-/**
- * Solicita un lease DHCP para una estación de trabajo.
- */
 export function requestDhcpLease(state: LabState, nodeId: NodeId): {
   ip: string;
   subnetMask: string;
@@ -360,6 +600,20 @@ export function requestDhcpLease(state: LabState, nodeId: NodeId): {
     };
   }
 
+  const vlanOk = areVlansCompatible(state, nodeId, 'srv-main');
+  if (!vlanOk.ok) {
+    const lastOctet = 40 + (nodeId.charCodeAt(nodeId.length - 1) % 150);
+    const apipaIp = `169.254.82.${lastOctet}`;
+    return {
+      ip: apipaIp,
+      subnetMask: '255.255.0.0',
+      gateway: '',
+      dns: '',
+      isApipa: true,
+      message: `Sin respuesta del servidor DHCP corporativo (${vlanOk.reason}). Asignada APIPA ${apipaIp}/16.`,
+    };
+  }
+
   const dhcpRunning = state.services.dhcp.status === 'running' && state.nodes['srv-main'].nic.cableConnected;
   if (!dhcpRunning) {
     const lastOctet = 40 + (nodeId.charCodeAt(nodeId.length - 1) % 150);
@@ -374,14 +628,12 @@ export function requestDhcpLease(state: LabState, nodeId: NodeId): {
     };
   }
 
-  // Buscar IP libre en el rango 192.168.10.101 - 150
   const usedIps = new Set(
     Object.values(state.nodes)
       .filter((n) => n.id !== nodeId && n.role !== 'switch')
       .map((n) => n.nic.ip.trim())
   );
 
-  // Preferir la IP estándar del nodo si está libre
   const preferredMap: Partial<Record<NodeId, string>> = {
     'pc-01': '192.168.10.101',
     'pc-02': '192.168.10.102',
@@ -424,7 +676,8 @@ export function getNodeHealth(state: LabState, nodeId: NodeId): 'ok' | 'warn' | 
   if (node.role === 'server') {
     const anyStopped = Object.values(state.services).some((s) => s.status === 'stopped');
     const varFull = state.linuxPartitions.some((p) => p.mount === '/var' && p.usedGb / p.sizeGb >= 0.95);
-    if (anyStopped || varFull) return 'warn';
+    const raidBad = state.raid.state !== 'clean';
+    if (anyStopped || varFull || raidBad) return 'warn';
   }
   return 'ok';
 }

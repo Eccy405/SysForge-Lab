@@ -104,8 +104,8 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               </span>
             </div>
             <div className="text-xs text-zinc-400 mt-0.5 font-mono">
-              Progreso: <strong className="text-zinc-100">{completedCount}/14</strong> tickets cerrados (
-              {Math.round((completedCount / 14) * 100)}%)
+              Progreso: <strong className="text-zinc-100">{completedCount}/{TICKETS.length}</strong> tickets cerrados (
+              {Math.round((completedCount / TICKETS.length) * 100)}%)
             </div>
           </div>
         </div>
@@ -158,7 +158,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
           <div className="flex items-center justify-between pb-2 border-b border-[#272238]">
             <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
               <Ticket className="w-4 h-4 text-purple-400" />
-              Bandeja de Incidentes (14 Casos)
+              Bandeja de Incidentes ({TICKETS.length} Casos)
             </h2>
             <span className="text-[11px] font-mono text-zinc-500">ITSM Queue</span>
           </div>

@@ -19,31 +19,34 @@ const HOST_OPTIONS: { id: NodeId; label: string; osTag: string }[] = [
 
 const WINDOWS_QUICK_CMDS = [
   'ipconfig /all',
+  'ipconfig /release',
   'ipconfig /renew',
   'ping 8.8.8.8',
-  'nslookup google.com',
-  'tracert 8.8.8.8',
-  'arp -a',
+  'nslookup intranet.sysforge.local',
+  'dig sysforge.local MX',
+  'telnet 192.168.10.10 443',
+  'telnet 192.168.10.102 3389',
+  'ssh admin@192.168.10.10',
   'netstat -ano',
   'net use Z: \\\\SRV-FILE\\Contabilidad',
-  'net user',
+  'netsh winhttp show proxy',
   'tasklist',
-  'curl https://google.com',
-  'gpupdate /force',
 ];
 
 const LINUX_QUICK_CMDS = [
   'ip a',
   'ss -tulnp',
+  'ufw status',
+  'ufw allow 443/tcp',
+  'dig sysforge.local MX',
+  'mdadm --detail /dev/md0',
   'df -h',
-  'ls -lh /var/log',
-  'tail -n 20 /var/log/syslog',
-  'top',
-  'systemctl status postgresql',
-  'systemctl start postgresql',
-  'systemctl start dhcp',
-  'systemctl restart cups',
-  'rm /var/log/app-rotated.log',
+  'ls /backups',
+  'cat /etc/app/config.json',
+  'tar -xzf /backups/app-config-2026-12-14.tar.gz -C /',
+  'systemctl start app-backend',
+  'systemctl start sshd',
+  'chmod 600 /root/.ssh/id_rsa',
 ];
 
 export const TerminalModule: React.FC = () => {

@@ -5,7 +5,9 @@ import {
   canReachLanNode,
   detectIpConflicts,
   isApipa,
+  queryDnsZone,
   resolveDns,
+  testTcpConnection,
 } from '../engine/networkEngine';
 
 function cloneState(s: LabState): LabState {
@@ -568,6 +570,304 @@ export const TICKETS: TicketDefinition[] = [
         return { ok: true, details: 'PostgreSQL Service activo escuchando en TCP/5432. Sistema de inventario en línea.' };
       }
       return { ok: false, details: 'El puerto TCP/5432 sigue cerrado (PostgreSQL Service está detenido).' };
+    },
+  },
+  // ==================== EXPANSIÓN v2.0: TICKETS 15 AL 22 (L2 / L3) ====================
+  {
+    id: 'tk-15',
+    code: 'INC-2001',
+    title: 'App interna en https://192.168.10.10:443 no carga aunque Nginx está arriba',
+    priority: 'Crítica',
+    category: 'L2 / Firewall UFW',
+    affectedUser: 'Toda la empresa',
+    affectedHost: 'SRV-CORE (UFW)',
+    symptom:
+      'La aplicación interna en https://192.168.10.10:443 da timeout para todos los usuarios. El equipo web asegura que Nginx está activo escuchando en el puerto 443.',
+    hint: 'Comprueba con "telnet 192.168.10.10 443" desde PC-01 y luego revisa "ufw status" en SRV-CORE. El puerto 443/tcp tiene regla DENY; ábrelo con "ufw allow 443/tcp" o desde Consola Admin > Firewall.',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.services.nginx.status = 'running';
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'srv-main' && r.port === 443 ? { ...r, action: 'DENY' } : r
+      );
+      s.eventLogs.unshift({
+        id: 'evt-tk15',
+        timestamp: '14:05:12',
+        host: 'SRV-CORE',
+        eventId: 5157,
+        level: 'Warning',
+        source: 'UFW-Firewall',
+        message: '[UFW BLOCK] IN=eth0 DST=192.168.10.10 PROTO=TCP DPT=443 (tráfico HTTPS descartado).',
+      });
+      return s;
+    },
+    validate: (state) => {
+      const tcp = testTcpConnection(state, 'pc-01', '192.168.10.10', 443);
+      if (tcp.open) {
+        return { ok: true, details: 'Puerto 443/tcp permitido en Firewall y Nginx respondiendo a clientes.' };
+      }
+      return { ok: false, details: `Conexión a 192.168.10.10:443 aún falla: ${tcp.message}` };
+    },
+  },
+  {
+    id: 'tk-16',
+    code: 'INC-2002',
+    title: 'PC nuevo en puesto 4 tiene cable bueno, pero no ve servidor ni toma IP',
+    priority: 'Alta',
+    category: 'L2 / Switch VLANs 802.1Q',
+    affectedUser: 'Carlos Silva (csilva)',
+    affectedHost: 'PC-04 / SW-CORE-24P',
+    symptom:
+      'Conectamos PC-04 en el puesto 4 (puerto Gi0/8 del switch). El LED de enlace está encendido y el cable es nuevo, pero el equipo tomó IP APIPA 169.254.x.x y no ve a SRV-CORE.',
+    hint: 'En Topología & Red > Switch Gestionable con VLANs, revisa el puerto Gi0/8 (PC-04): está asignado a VLAN 30 (Invitados). Cámbialo a VLAN 10 (Corporativa) y luego ejecuta "ipconfig /release" e "ipconfig /renew" en PC-04.',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.selectedNodeId = 'pc-04';
+      s.terminalHostId = 'pc-04';
+      s.switchPorts = s.switchPorts.map((p) =>
+        p.nodeId === 'pc-04' ? { ...p, vlan: 30 } : p
+      );
+      s.nodes['pc-04'].nic.mode = 'dhcp';
+      s.nodes['pc-04'].nic.ip = '169.254.82.114';
+      s.nodes['pc-04'].nic.subnetMask = '255.255.0.0';
+      s.nodes['pc-04'].nic.gateway = '';
+      s.nodes['pc-04'].nic.dns = '';
+      return s;
+    },
+    validate: (state) => {
+      const port = state.switchPorts.find((p) => p.nodeId === 'pc-04');
+      const lan = canReachLanNode(state, 'pc-04', 'srv-main');
+      const ip = state.nodes['pc-04'].nic.ip;
+      if (port?.vlan === 10 && !isApipa(ip) && lan.reachable) {
+        return { ok: true, details: `Puerto Gi0/8 reasignado a VLAN 10 Corporativa y PC-04 obtuvo IP válida (${ip}).` };
+      }
+      if (port?.vlan !== 10) {
+        return { ok: false, details: `El puerto Gi0/8 (PC-04) sigue en VLAN ${port?.vlan}. Cámbialo a VLAN 10 - Corporativa en el Switch.` };
+      }
+      return { ok: false, details: `VLAN corregida, pero PC-04 aún tiene ${ip}. Ejecuta ipconfig /release e ipconfig /renew en PC-04.` };
+    },
+  },
+  {
+    id: 'tk-17',
+    code: 'INC-2003',
+    title: 'Google funciona, pero intranet.sysforge.local da error de conexión',
+    priority: 'Alta',
+    category: 'L2 / DNS Zona Interna (Registro A)',
+    affectedUser: 'María García (mgarcia)',
+    affectedHost: 'SRV-CORE (DNS Zone)',
+    symptom:
+      'Todos los usuarios pueden navegar en Google y sitios externos, pero al entrar a intranet.sysforge.local reciben error de conexión porque apunta a una IP antigua.',
+    hint: 'Verifica con "nslookup intranet.sysforge.local" o "dig intranet.sysforge.local A". Luego ve a Consola Admin > Zona DNS y corrige el registro A de "intranet" de 192.168.10.99 a 192.168.10.10.',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.dnsZone = s.dnsZone.map((r) =>
+        r.host === 'intranet' && r.type === 'A' ? { ...r, value: '192.168.10.99' } : r
+      );
+      return s;
+    },
+    validate: (state) => {
+      const res = resolveDns(state, 'pc-01', 'intranet.sysforge.local');
+      if (res.resolved && res.ip === '192.168.10.10') {
+        return { ok: true, details: 'Registro A intranet.sysforge.local corregido hacia 192.168.10.10.' };
+      }
+      return { ok: false, details: `intranet.sysforge.local actualmente resuelve a ${res.ip || 'nada'} (debe apuntar a 192.168.10.10).` };
+    },
+  },
+  {
+    id: 'tk-18',
+    code: 'INC-2004',
+    title: 'No llegan correos externos al dominio sysforge.local (Registro MX)',
+    priority: 'Crítica',
+    category: 'L2 / DNS Correo (Registro MX)',
+    affectedUser: 'Toda la empresa',
+    affectedHost: 'SRV-CORE (DNS Zone)',
+    symptom:
+      'Los clientes externos reciben rebotes diciendo que el dominio sysforge.local no tiene servidor de correo válido (MX) registrado.',
+    hint: 'Ejecuta "dig sysforge.local MX" para confirmar el fallo. En Consola Admin > Zona DNS, crea o corrige el registro MX para "@" apuntando a "mail.sysforge.local" (prioridad 10).',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.dnsZone = s.dnsZone.filter((r) => r.type !== 'MX');
+      return s;
+    },
+    validate: (state) => {
+      const res = queryDnsZone(state, 'srv-main', 'sysforge.local', 'MX');
+      const ok = Boolean(
+        res.resolved &&
+          res.records?.some((r) => r.value.toLowerCase().replace(/\.$/, '') === 'mail.sysforge.local')
+      );
+      if (ok) {
+        return { ok: true, details: 'Registro MX de sysforge.local apuntando correctamente a mail.sysforge.local.' };
+      }
+      return { ok: false, details: 'Falta un registro MX en la zona sysforge.local apuntando a mail.sysforge.local.' };
+    },
+  },
+  {
+    id: 'tk-19',
+    code: 'INC-2005',
+    title: 'No puedo entrar por SSH al servidor SRV-CORE desde mi estación',
+    priority: 'Alta',
+    category: 'L3 / SSH, Firewall y Permisos',
+    affectedUser: 'Administrador TI',
+    affectedHost: 'SRV-CORE / PC-01',
+    symptom:
+      'Al intentar "ssh admin@192.168.10.10" desde PC-01 la conexión falla. Puede haber problemas con el servicio OpenSSH, el puerto 22 en el firewall o los permisos inseguros de la llave privada.',
+    hint: 'En SRV-CORE: 1) Permite el puerto 22/tcp (ufw allow 22/tcp), 2) Inicia el servicio sshd (systemctl start sshd), 3) Asegura permisos de llave con "chmod 600 /root/.ssh/id_rsa". Prueba luego "ssh admin@192.168.10.10" desde PC-01.',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.services.sshd.status = 'stopped';
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'srv-main' && r.port === 22 ? { ...r, action: 'DENY' } : r
+      );
+      s.sshKeyPermissions = '-rw-r--r--';
+      return s;
+    },
+    validate: (state) => {
+      const tcp = testTcpConnection(state, 'pc-01', '192.168.10.10', 22);
+      const permsOk = state.sshKeyPermissions === '-rw-------';
+      if (tcp.open && permsOk) {
+        return { ok: true, details: 'OpenSSH activo, puerto 22/tcp abierto en UFW y permisos de clave en 600 (-rw-------).' };
+      }
+      const missing: string[] = [];
+      if (!tcp.open) missing.push(tcp.message);
+      if (!permsOk) missing.push(`Permisos inseguros en /root/.ssh/id_rsa (${state.sshKeyPermissions}, requiere chmod 600)`);
+      return { ok: false, details: missing.join(' | ') };
+    },
+  },
+  {
+    id: 'tk-20',
+    code: 'INC-2006',
+    title: 'Gerente de Contabilidad no puede conectarse por RDP a PC-02',
+    priority: 'Alta',
+    category: 'L2 / Escritorio Remoto (RDP 3389)',
+    affectedUser: 'Javier López (jlopez)',
+    affectedHost: 'PC-02',
+    symptom:
+      'Desde PC-01 no se logra abrir sesión de Escritorio Remoto hacia PC-02 (192.168.10.102:3389). El equipo responde ping pero el puerto 3389 no acepta conexiones.',
+    hint: 'Prueba "telnet 192.168.10.102 3389" desde PC-01. Habilita RDP en PC-02 (Topología > Editor NIC de PC-02) y cambia la regla 3389/tcp de PC-02 a ALLOW en Consola Admin > Firewall.',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.selectedNodeId = 'pc-02';
+      s.nodes['pc-02'].rdpEnabled = false;
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'pc-02' && r.port === 3389 ? { ...r, action: 'DENY' } : r
+      );
+      return s;
+    },
+    validate: (state) => {
+      const tcp = testTcpConnection(state, 'pc-01', '192.168.10.102', 3389);
+      if (tcp.open) {
+        return { ok: true, details: 'RDP habilitado en PC-02 y puerto 3389/tcp permitido en Windows Firewall.' };
+      }
+      return { ok: false, details: `Conexión RDP a PC-02 (192.168.10.102:3389) aún falla: ${tcp.message}` };
+    },
+  },
+  {
+    id: 'tk-21',
+    code: 'INC-2007',
+    title: 'Alerta roja en SRV-CORE: arreglo de discos /dev/md0 degradado (RAID-1)',
+    priority: 'Crítica',
+    category: 'L3 / Almacenamiento RAID',
+    affectedUser: 'Infraestructura',
+    affectedHost: 'SRV-CORE (/dev/md0)',
+    symptom:
+      'El monitoreo reporta estado DEGRADED en el espejo RAID-1 (/dev/md0) de SRV-CORE. Si falla el disco restante habrá pérdida total de datos.',
+    hint: 'Ejecuta "mdadm --detail /dev/md0" en SRV-CORE para identificar el disco fallido (/dev/sdb). Luego ve a Consola Admin > RAID & Backups, reemplaza la unidad /dev/sdb y completa la reconstrucción (Resync).',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.raid = {
+        device: '/dev/md0',
+        level: 'RAID-1',
+        state: 'degraded',
+        resyncPercent: 0,
+        disks: [
+          { device: '/dev/sda', model: 'Enterprise NVMe 1TB (Slot 0)', sizeGb: 1000, status: 'active' },
+          { device: '/dev/sdb', model: 'Enterprise NVMe 1TB (Slot 1)', sizeGb: 1000, status: 'faulty' },
+        ],
+      };
+      s.syslogLines.push(
+        'Dec 14 14:15:02 srv-core kernel: md/raid1:md0: Disk failure on sdb, disabling device.',
+        'Dec 14 14:15:02 srv-core mdadm[904]: DegradedArray event detected on md device /dev/md0'
+      );
+      s.eventLogs.unshift({
+        id: 'evt-tk21',
+        timestamp: '14:15:02',
+        host: 'SRV-CORE',
+        eventId: 3011,
+        level: 'Critical',
+        source: 'Linux-RAID',
+        message: 'Arreglo /dev/md0 (RAID-1) en estado DEGRADED: fallo físico en /dev/sdb.',
+      });
+      return s;
+    },
+    validate: (state) => {
+      const allActive = state.raid.disks.every((d) => d.status === 'active');
+      if (state.raid.state === 'clean' && allActive) {
+        return { ok: true, details: 'Disco /dev/sdb reemplazado y arreglo /dev/md0 reconstruido en estado CLEAN (2/2 activos).' };
+      }
+      return { ok: false, details: `El arreglo /dev/md0 sigue en estado "${state.raid.state}". Reemplaza /dev/sdb y completa el Resync en Consola Admin > RAID & Backups.` };
+    },
+  },
+  {
+    id: 'tk-22',
+    code: 'INC-2008',
+    title: 'Configuración /etc/app/config.json corrupta — Backend no arranca',
+    priority: 'Crítica',
+    category: 'L3 / Recuperación de Backups',
+    affectedUser: 'Operaciones / TI',
+    affectedHost: 'SRV-CORE',
+    symptom:
+      'Alguien editó manualmente /etc/app/config.json y rompió su sintaxis. El servicio app-backend.service se detuvo y falla al intentar arrancar.',
+    hint: 'En SRV-CORE: inspecciona "cat /etc/app/config.json" y "ls /backups", restaura el respaldo más reciente con "tar -xzf /backups/app-config-2026-12-14.tar.gz -C /" y luego ejecuta "systemctl start app-backend".',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.services['app-backend'].status = 'stopped';
+      s.appConfigJson = `{\n  "service": "sysforge-inventory-api",\n  "port": 8080,\n  "database": { "host": "127.0.0.1", "port": 5432,  <<< CORRUPTED_MANUAL_EDIT >>>\n`;
+      s.syslogLines.push(
+        'Dec 14 14:25:10 srv-core app-backend[3410]: FATAL: SyntaxError: Unexpected token < in /etc/app/config.json',
+        'Dec 14 14:25:10 srv-core systemd[1]: app-backend.service: Main process exited, status=1/FAILURE'
+      );
+      s.eventLogs.unshift({
+        id: 'evt-tk22',
+        timestamp: '14:25:10',
+        host: 'SRV-CORE',
+        eventId: 7024,
+        level: 'Critical',
+        source: 'app-backend',
+        message: 'app-backend.service detenido: error de sintaxis al leer /etc/app/config.json.',
+      });
+      return s;
+    },
+    validate: (state) => {
+      let validJson = false;
+      try {
+        const parsed = JSON.parse(state.appConfigJson);
+        validJson = Boolean(parsed && parsed.service === 'sysforge-inventory-api');
+      } catch {
+        validJson = false;
+      }
+      const running = state.services['app-backend'].status === 'running';
+      if (validJson && running) {
+        return { ok: true, details: 'Backup restaurado en /etc/app/config.json y servicio app-backend nuevamente en línea.' };
+      }
+      if (!validJson) {
+        return { ok: false, details: '/etc/app/config.json sigue corrupto. Restaura un respaldo con "tar -xzf /backups/app-config-2026-12-14.tar.gz -C /".' };
+      }
+      return { ok: false, details: 'Configuración restaurada, pero app-backend.service sigue detenido. Ejecuta "systemctl start app-backend".' };
     },
   },
 ];

@@ -22,12 +22,12 @@ import { TICKETS } from './data/tickets';
 import type { ModuleId } from './types/lab';
 
 const NAV_ITEMS: { id: ModuleId; label: string; short: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'tickets', label: 'Centro de Tickets (14)', short: 'Tickets', icon: Ticket },
-  { id: 'topology', label: 'Topología & Red', short: 'Red', icon: Network },
+  { id: 'tickets', label: `Centro de Tickets (${TICKETS.length})`, short: 'Tickets', icon: Ticket },
+  { id: 'topology', label: 'Topología & VLANs', short: 'Red', icon: Network },
   { id: 'terminal', label: 'Terminal Híbrida', short: 'Terminal', icon: TerminalIcon },
-  { id: 'admin', label: 'Consola Admin (AD/Srv)', short: 'Admin', icon: ServerCog },
+  { id: 'admin', label: 'Consola Admin (AD/FW/DNS/RAID)', short: 'Admin', icon: ServerCog },
   { id: 'workshops', label: 'Talleres RJ45 & BIOS', short: 'Talleres', icon: Wrench },
-  { id: 'manual', label: 'Manual Técnico TI', short: 'Manual', icon: BookOpen },
+  { id: 'manual', label: 'Manual Técnico TI (10 Bloques)', short: 'Manual', icon: BookOpen },
 ];
 
 const LabShell: React.FC = () => {
@@ -60,7 +60,7 @@ const LabShell: React.FC = () => {
                   SysForge <span className="text-purple-400">Lab</span>
                 </span>
                 <span className="hidden sm:inline-block text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-600/20 border border-purple-500/40 text-purple-300">
-                  v1.0 MVP
+                  v2.0 L2/L3
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 hidden md:block">
@@ -74,13 +74,13 @@ const LabShell: React.FC = () => {
             <div className="hidden sm:flex flex-col items-end font-mono">
               <span className={`text-xs font-bold ${rank.color}`}>{rank.title}</span>
               <span className="text-[10px] text-zinc-400">
-                Tickets resueltos: {completedCount}/14
+                Tickets resueltos: {completedCount}/{TICKETS.length}
               </span>
             </div>
             <div className="w-24 h-2 rounded-full bg-[#1a1628] overflow-hidden hidden md:block border border-[#2d2642]">
               <div
                 className="h-full bg-gradient-to-r from-purple-600 to-cyan-400 transition-all duration-300"
-                style={{ width: `${(completedCount / 14) * 100}%` }}
+                style={{ width: `${(completedCount / TICKETS.length) * 100}%` }}
               />
             </div>
           </div>

@@ -1,12 +1,14 @@
-import type { LabState, NodeId, ServiceKey } from '../types/lab';
+import type { DnsRecordType, LabState, NodeId, ServiceKey } from '../types/lab';
 import {
   canBrowseWeb,
   canReachLanNode,
   detectIpConflicts,
   maskToCidr,
   pingTarget,
+  queryDnsZone,
   requestDhcpLease,
   resolveDns,
+  testTcpConnection,
 } from './networkEngine';
 
 export interface CommandExecutionResult {
@@ -28,6 +30,9 @@ function resolveServiceAlias(raw: string): ServiceKey | null {
   if (s === 'spooler' || s === 'cups' || s === 'print') return 'spooler';
   if (s === 'postgres' || s === 'postgresql') return 'postgres';
   if (s === 'vpn' || s === 'wg-quick@wg0' || s === 'wireguard') return 'vpn';
+  if (s === 'nginx' || s === 'web' || s === 'https') return 'nginx';
+  if (s === 'ssh' || s === 'sshd' || s === 'openssh') return 'sshd';
+  if (s === 'app-backend' || s === 'backend' || s === 'app') return 'app-backend';
   return null;
 }
 
@@ -59,13 +64,19 @@ export function executeCommand(
           '=== SysForge Linux Shell (SRV-CORE / Debian 12) ===',
           '  ip a                               Muestra interfaces y direcciones IPv4',
           '  ss -tulnp                          Lista puertos TCP/UDP en escucha',
-          '  systemctl status|start|stop|restart <svc>  Controla servicios (dhcp, dns, smbd, cups, postgresql, vpn)',
+          '  ufw status | allow|deny <port/tcp> | delete <num>  Gestiona Firewall UFW',
+          '  dig <dominio> [A|MX|CNAME|TXT]     Consulta avanzada de registros DNS',
+          '  systemctl status|start|stop|restart <svc>  Controla servicios (dhcp, dns, smbd, cups, postgresql, vpn, nginx, sshd, app-backend)',
           '  df -h                              Uso de disco por partición',
-          '  ls -lh /var/log                    Lista archivos de log y su tamaño',
+          '  mdadm --detail /dev/md0            Inspecciona estado del arreglo RAID-1',
+          '  ls -lh /var/log | ls /backups      Lista logs o respaldos .tar.gz',
+          '  cat /etc/app/config.json           Muestra configuración del backend',
+          '  tar -xzf /backups/<archivo> -C /   Restaura un backup comprimido',
           '  rm /var/log/app-rotated.log        Elimina log rotado que llena /var',
+          '  truncate -s 0 <archivo>            Vacía archivo a 0B sin borrar inodo',
           '  top                                Muestra procesos activos en servidor',
           '  tail -n 20 /var/log/syslog         Muestra últimas líneas de syslog',
-          '  chmod <modo> <archivo>             Cambia permisos de un archivo',
+          '  chmod <modo> <archivo>             Cambia permisos (ej. chmod 600 /root/.ssh/id_rsa)',
           '  ping <ip|dominio>                  Prueba conectividad ICMP',
           '  nslookup <dominio>                 Consulta resolución DNS',
           '  clear                              Limpia la consola',
@@ -85,6 +96,10 @@ export function executeCommand(
         '    netstat -ano                         Conexiones y puertos activos',
         '    net use [Z: \\\\SRV-FILE\\Contabilidad] Mapeo de recursos SMB',
         '    netsh winhttp show proxy             Consulta configuración de proxy HTTP',
+        '    telnet <ip> <puerto>                 Prueba apertura de puerto TCP (ej. 443, 3389, 22)',
+        '    tnc <ip> -port <puerto>              Test-NetConnection para puertos TCP',
+        '    ssh <usuario>@<ip>                   Conecta por SSH a SRV-CORE (puerto 22)',
+        '    dig <dominio> [A|MX|CNAME]           Consulta registros DNS avanzados',
         '    curl <url>                           Prueba HTTP/HTTPS y proxy',
         '  SISTEMA & ACTIVE DIRECTORY:',
         '    net user [usuario]                   Consulta usuarios y estado en AD',
@@ -605,6 +620,21 @@ export function executeCommand(
       };
     }
     if (action === 'start' || action === 'restart') {
+      if (svcKey === 'app-backend') {
+        try {
+          JSON.parse(state.appConfigJson);
+        } catch {
+          const nextErr = cloneState(state);
+          nextErr.syslogLines.push(
+            'Dec 14 14:12:00 srv-core app-backend[3410]: FATAL: SyntaxError parsing /etc/app/config.json — cannot start service.'
+          );
+          return {
+            status: 'error',
+            nextState: nextErr,
+            output: `Job for app-backend.service failed because the control process exited with error code.\nMotivo: /etc/app/config.json contiene JSON corrupto. Restaura un respaldo desde /backups.`,
+          };
+        }
+      }
       const next = cloneState(state);
       next.services[svcKey].status = 'running';
       if (svcKey === 'spooler') next.services.spooler.stuckJobs = 0;
@@ -643,6 +673,26 @@ export function executeCommand(
   }
 
   if (cmd === 'ls') {
+    const joined = args.join(' ').toLowerCase();
+    if (joined.includes('/backups')) {
+      const lines = [
+        `total ${state.backups.reduce((a, b) => a + b.sizeKb, 0)}K`,
+        ...state.backups.map(
+          (b) => `-rw-r----- 1 root root ${String(b.sizeKb + 'K').padEnd(6)} ${b.date} /backups/${b.filename}`
+        ),
+      ];
+      return { status: 'info', output: lines.join('\n') };
+    }
+    if (joined.includes('.ssh')) {
+      return {
+        status: state.sshKeyPermissions === '-rw-------' ? 'ok' : 'warn',
+        output: [
+          'total 8.0K',
+          `${state.sshKeyPermissions} 1 root root 1.8K Dec 14 09:00 /root/.ssh/id_rsa`,
+          '-rw-r--r-- 1 root root  412 Dec 14 09:00 /root/.ssh/id_rsa.pub',
+        ].join('\n'),
+      };
+    }
     const lines = [
       'total ' + state.linuxLogFiles.reduce((a, f) => a + f.sizeGb, 0).toFixed(1) + 'G',
       ...state.linuxLogFiles.map((f) => {
@@ -749,18 +799,281 @@ export function executeCommand(
 
   if (cmd === 'chmod') {
     if (args.length < 2) {
-      return { status: 'error', output: 'Uso: chmod <modo_octal> <ruta_archivo> (ej. chmod 640 /var/log/syslog)' };
+      return { status: 'error', output: 'Uso: chmod <modo_octal> <ruta_archivo> (ej. chmod 600 /root/.ssh/id_rsa)' };
     }
     const [mode, path] = args;
+    const permMap: Record<string, string> = {
+      '600': '-rw-------',
+      '640': '-rw-r-----',
+      '644': '-rw-r--r--',
+      '755': '-rwxr-xr-x',
+    };
+    const nextPerm = permMap[mode] || '-rw-r-----';
     const next = cloneState(state);
+    if (path.includes('id_rsa') || path.includes('.ssh')) {
+      next.sshKeyPermissions = nextPerm;
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `Permisos de clave SSH '${path}' actualizados a ${mode} (${nextPerm}).`,
+      };
+    }
     const f = next.linuxLogFiles.find((item) => item.path === path);
     if (f) {
-      f.permissions = mode === '755' ? '-rwxr-xr-x' : mode === '600' ? '-rw-------' : '-rw-r-----';
+      f.permissions = nextPerm;
     }
     return {
       status: 'ok',
       nextState: next,
-      output: `Permisos de '${path}' actualizados a modo ${mode}.`,
+      output: `Permisos de '${path}' actualizados a modo ${mode} (${nextPerm}).`,
+    };
+  }
+
+  // ==================== UFW FIREWALL ====================
+  if (cmd === 'ufw') {
+    const sub = (args[0] || '').toLowerCase();
+    const srvRules = state.firewallRules.filter((r) => r.hostId === 'srv-main');
+    if (sub === 'status') {
+      const lines = [
+        'Status: active',
+        '',
+        '     To                         Action      From',
+        '     --                         ------      ----',
+        ...srvRules.map(
+          (r, i) =>
+            `[${String(i + 1).padStart(2)}] ${(r.port + '/' + r.protocol.toLowerCase()).padEnd(26)} ${(r.action + ' IN').padEnd(11)} Anywhere   # ${r.comment}`
+        ),
+      ];
+      return { status: 'info', output: lines.join('\n') };
+    }
+    if (sub === 'allow' || sub === 'deny') {
+      const spec = args[1] || '';
+      const [portStr, protoRaw] = spec.split('/');
+      const port = Number(portStr);
+      if (!port || Number.isNaN(port)) {
+        return { status: 'error', output: `Uso: ufw ${sub} <puerto>[/tcp|/udp] (ej. ufw allow 443/tcp)` };
+      }
+      const protocol: 'TCP' | 'UDP' = (protoRaw || 'tcp').toUpperCase() === 'UDP' ? 'UDP' : 'TCP';
+      const action: 'ALLOW' | 'DENY' = sub === 'allow' ? 'ALLOW' : 'DENY';
+      const next = cloneState(state);
+      const existing = next.firewallRules.find(
+        (r) => r.hostId === 'srv-main' && r.port === port && r.protocol === protocol
+      );
+      if (existing) {
+        existing.action = action;
+      } else {
+        next.firewallRules.push({
+          id: `fw-${Date.now()}`,
+          hostId: 'srv-main',
+          port,
+          protocol,
+          action,
+          comment: `Regla UFW ${action} ${port}/${protocol}`,
+        });
+      }
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `Rule updated: ${port}/${protocol.toLowerCase()} -> ${action} IN (SRV-CORE).`,
+      };
+    }
+    if (sub === 'delete') {
+      const num = Number(args[1]);
+      if (!num || num < 1 || num > srvRules.length) {
+        return { status: 'error', output: `Uso: ufw delete <numero_regla> (1 a ${srvRules.length}). Ejecuta 'ufw status' para ver los índices.` };
+      }
+      const toRemove = srvRules[num - 1];
+      const next = cloneState(state);
+      next.firewallRules = next.firewallRules.filter((r) => r.id !== toRemove.id);
+      return {
+        status: 'warn',
+        nextState: next,
+        output: `Rule deleted: [${num}] ${toRemove.port}/${toRemove.protocol.toLowerCase()} ${toRemove.action}`,
+      };
+    }
+    return { status: 'error', output: 'Uso: ufw status | ufw allow <puerto>/tcp | ufw deny <puerto>/tcp | ufw delete <num>' };
+  }
+
+  // ==================== DIG (DNS AVANZADO) ====================
+  if (cmd === 'dig') {
+    const domain = args[0];
+    const typeArg = (args[1] || 'A').toUpperCase() as DnsRecordType;
+    const validTypes: DnsRecordType[] = ['A', 'CNAME', 'MX', 'TXT'];
+    const recType: DnsRecordType = validTypes.includes(typeArg) ? typeArg : 'A';
+    if (!domain) {
+      return { status: 'error', output: 'Uso: dig <dominio> [A|MX|CNAME|TXT] (ej. dig sysforge.local MX)' };
+    }
+    const res = queryDnsZone(state, hostId, domain, recType);
+    if (!res.resolved || !res.records?.length) {
+      return {
+        status: 'error',
+        output: [
+          `; <<>> DiG 9.18 <<>> ${domain} ${recType}`,
+          `;; SERVER: ${res.serverUsed}#53(${res.serverUsed})`,
+          `;; status: NXDOMAIN / NOANSWER`,
+          `;; ${res.error || 'No se encontraron registros.'}`,
+        ].join('\n'),
+      };
+    }
+    return {
+      status: 'ok',
+      output: [
+        `; <<>> DiG 9.18 <<>> ${domain} ${recType}`,
+        `;; status: NOERROR, ANSWER: ${res.records.length}`,
+        '',
+        ';; ANSWER SECTION:',
+        ...res.records.map(
+          (r) =>
+            `${(r.name + '.').padEnd(28)} ${String(r.ttl).padEnd(6)} IN  ${r.type.padEnd(6)} ${
+              r.priority !== undefined ? `${r.priority} ` : ''
+            }${r.value}`
+        ),
+        '',
+        `;; SERVER: ${res.serverUsed}#53(${res.serverUsed})`,
+      ].join('\n'),
+    };
+  }
+
+  // ==================== MDADM (RAID-1) ====================
+  if (cmd === 'mdadm') {
+    const raid = state.raid;
+    const activeCount = raid.disks.filter((d) => d.status === 'active').length;
+    const failedCount = raid.disks.filter((d) => d.status === 'faulty').length;
+    return {
+      status: raid.state === 'clean' ? 'ok' : 'warn',
+      output: [
+        `${raid.device}:`,
+        `           Raid Level : raid1`,
+        `         Raid Devices : 2`,
+        `       Active Devices : ${activeCount}`,
+        `       Failed Devices : ${failedCount}`,
+        `                State : ${raid.state === 'clean' ? 'clean' : raid.state === 'degraded' ? 'clean, degraded' : `clean, degraded, recovering (${raid.resyncPercent}%)`}`,
+        '',
+        '    Number   Major   Minor   RaidDevice State',
+        ...raid.disks.map(
+          (d, idx) =>
+            `       ${idx}       8       ${idx === 0 ? '0' : '16'}        ${idx}      ${
+              d.status === 'active'
+                ? 'active sync'
+                : d.status === 'rebuilding'
+                ? 'spare rebuilding'
+                : 'faulty removed'
+            }   ${d.device}`
+        ),
+      ].join('\n'),
+    };
+  }
+
+  // ==================== CAT (/etc/app/config.json) ====================
+  if (cmd === 'cat') {
+    const path = args[0] || '';
+    if (path === '/etc/app/config.json') {
+      let validJson = true;
+      try {
+        JSON.parse(state.appConfigJson);
+      } catch {
+        validJson = false;
+      }
+      return {
+        status: validJson ? 'info' : 'error',
+        output: state.appConfigJson,
+      };
+    }
+    if (path === '/var/log/syslog') {
+      return { status: 'info', output: state.syslogLines.slice(-20).join('\n') };
+    }
+    return { status: 'error', output: `cat: ${path || '(vacío)'}: No such file or directory` };
+  }
+
+  // ==================== TAR (RESTAURACIÓN DE BACKUPS) ====================
+  if (cmd === 'tar') {
+    const archiveArg = args.find((a) => a.includes('.tar.gz')) || '';
+    const filename = archiveArg.split('/').pop() || '';
+    const backup = state.backups.find((b) => b.filename === filename);
+    if (!backup) {
+      return {
+        status: 'error',
+        output: `tar: ${archiveArg || '(sin archivo)'}: Cannot open: No such file or directory\nUsa 'ls /backups' para ver los respaldos disponibles.`,
+      };
+    }
+    const next = cloneState(state);
+    next.appConfigJson = backup.configPayload;
+    next.syslogLines.push(
+      `Dec 14 14:20:00 srv-core root: Restored /etc/app/config.json from /backups/${backup.filename}.`
+    );
+    return {
+      status: 'ok',
+      nextState: next,
+      output: [
+        `Extrayendo /backups/${backup.filename} en / ...`,
+        `etc/app/config.json`,
+        `[OK] Respaldo restaurado correctamente (${backup.date}). Ahora puedes iniciar o reiniciar 'app-backend'.`,
+      ].join('\n'),
+    };
+  }
+
+  // ==================== TELNET / TNC / TEST-NETCONNECTION ====================
+  if (cmd === 'telnet' || cmd === 'tnc' || cmd === 'test-netconnection') {
+    const target = args[0];
+    let portStr = args[1];
+    const portFlagIdx = args.findIndex((a) => a.toLowerCase() === '-port' || a.toLowerCase() === '-p');
+    if (portFlagIdx >= 0 && args[portFlagIdx + 1]) {
+      portStr = args[portFlagIdx + 1];
+    }
+    const port = Number(portStr);
+    if (!target || !port || Number.isNaN(port)) {
+      return {
+        status: 'error',
+        output: `Uso: ${cmd === 'telnet' ? 'telnet <ip> <puerto>' : 'tnc <ip> -port <puerto>'} (ej. telnet 192.168.10.10 443)`,
+      };
+    }
+    const res = testTcpConnection(state, hostId, target, port);
+    return {
+      status: res.open ? 'ok' : 'error',
+      output: [
+        `ComputerName     : ${target}`,
+        `RemoteAddress    : ${res.targetIp}`,
+        `RemotePort       : ${res.port}`,
+        `TcpTestSucceeded : ${res.open ? 'True' : 'False'}`,
+        `Estado           : ${res.status} — ${res.message}`,
+      ].join('\n'),
+    };
+  }
+
+  // ==================== SSH ====================
+  if (cmd === 'ssh') {
+    const targetArg = args[0] || '';
+    if (!targetArg.includes('@')) {
+      return { status: 'error', output: 'Uso: ssh <usuario>@<ip> (ej. ssh admin@192.168.10.10)' };
+    }
+    const [user, host] = targetArg.split('@');
+    const tcp = testTcpConnection(state, hostId, host, 22);
+    if (!tcp.open) {
+      return {
+        status: 'error',
+        output: `ssh: connect to host ${host} port 22: ${tcp.message}`,
+      };
+    }
+    if (state.sshKeyPermissions !== '-rw-------') {
+      return {
+        status: 'error',
+        output: [
+          '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+          '@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @',
+          '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+          `Permissions (${state.sshKeyPermissions}) for '/root/.ssh/id_rsa' are too open.`,
+          'It is required that your private key files are NOT accessible by others.',
+          `Solución: ejecuta 'chmod 600 /root/.ssh/id_rsa' en SRV-CORE.`,
+        ].join('\n'),
+      };
+    }
+    return {
+      status: 'ok',
+      output: [
+        `Conectado a ${user}@${tcp.targetIp} (OpenSSH_9.2p1 Debian-2)`,
+        `Autenticación por llave pública exitosa (/root/.ssh/id_rsa ${state.sshKeyPermissions}).`,
+        `Welcome to SRV-CORE GNU/Linux 12 (bookworm).`,
+      ].join('\n'),
     };
   }
 

@@ -13,12 +13,17 @@ import {
   testPublicNat,
   testTcpConnection,
 } from '../engine/networkEngine';
+import { TICKETS_ACT4 } from './ticketsAct4';
+import { TICKETS_ACT5 } from './ticketsAct5';
+import { TICKETS_ACT6 } from './ticketsAct6';
+import { TICKETS_ACT7 } from './ticketsAct7';
+import { TICKETS_ACT8 } from './ticketsAct8';
 
 function cloneState(s: LabState): LabState {
   return JSON.parse(JSON.stringify(s)) as LabState;
 }
 
-export const TICKETS: TicketDefinition[] = [
+const TICKETS_ACT1_TO_3: TicketDefinition[] = [
   {
     id: 'tk-01',
     code: 'INC-1001',
@@ -1662,4 +1667,13 @@ export const TICKETS: TicketDefinition[] = [
       return { ok: false, details: `Hallazgos pendientes: ${pending.join(' • ')}.` };
     },
   },
+];
+
+export const TICKETS: TicketDefinition[] = [
+  ...TICKETS_ACT1_TO_3,
+  ...TICKETS_ACT4,
+  ...TICKETS_ACT5,
+  ...TICKETS_ACT6,
+  ...TICKETS_ACT7,
+  ...TICKETS_ACT8,
 ];

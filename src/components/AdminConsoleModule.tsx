@@ -27,6 +27,8 @@ import {
 import { useLab } from '../context/LabContext';
 import type { AdGroup, DnsRecordType, NodeId } from '../types/lab';
 import { CronConsole, DockerConsole, NginxSslConsole } from './DevOpsConsoles';
+import { HaRedisNginxConsole, PostgresAdminConsole, SecurityNtpConsole } from './EnterpriseConsoles';
+import { K8sCiCdConsole, StorageNetEnterpriseConsole } from './K8sStorageConsoles';
 
 const ALL_GROUPS: AdGroup[] = ['Contabilidad', 'Ventas', 'TI_Admins', 'Impresion_Red'];
 
@@ -50,7 +52,7 @@ export const AdminConsoleModule: React.FC = () => {
     restoreBackupFile,
   } = useLab();
 
-  const [tab, setTab] = useState<'ad' | 'services' | 'firewall' | 'dns' | 'raid' | 'nginx' | 'docker' | 'cron' | 'events' | 'tasks'>('ad');
+  const [tab, setTab] = useState<'ad' | 'services' | 'firewall' | 'dns' | 'raid' | 'nginx' | 'docker' | 'cron' | 'ha' | 'security' | 'postgres' | 'k8s' | 'storage' | 'events' | 'tasks'>('ad');
   const [taskHost, setTaskHost] = useState<NodeId>('pc-02');
   const [eventFilter, setEventFilter] = useState<string>('ALL');
 
@@ -91,14 +93,19 @@ export const AdminConsoleModule: React.FC = () => {
         {[
           { id: 'ad', label: 'Active Directory', icon: Users },
           { id: 'services', label: 'Servicios', icon: ServerCog },
-          { id: 'firewall', label: 'Firewall (UFW)', icon: Flame },
+          { id: 'firewall', label: 'Firewall', icon: Flame },
           { id: 'dns', label: 'Zona DNS', icon: Globe },
           { id: 'nginx', label: 'Nginx & SSL', icon: Lock },
           { id: 'docker', label: 'Docker', icon: Box },
-          { id: 'cron', label: 'Cron & Scripts', icon: Clock },
-          { id: 'raid', label: 'RAID & Backups', icon: Database },
+          { id: 'cron', label: 'Cron', icon: Clock },
+          { id: 'raid', label: 'RAID/Backups', icon: Database },
+          { id: 'ha', label: 'HA, Redis & Nginx+', icon: ServerCog },
+          { id: 'security', label: 'Seguridad & NTP', icon: Lock },
+          { id: 'postgres', label: 'PostgreSQL Admin', icon: Database },
+          { id: 'k8s', label: 'Mini-K8s & CI/CD', icon: Box },
+          { id: 'storage', label: 'Storage & Red Ent.', icon: HardDrive },
           { id: 'events', label: 'Eventos', icon: ScrollText },
-          { id: 'tasks', label: 'Tareas & Discos', icon: Activity },
+          { id: 'tasks', label: 'Tareas', icon: Activity },
         ].map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -719,10 +726,15 @@ export const AdminConsoleModule: React.FC = () => {
         </div>
       )}
 
-      {/* ==================== NGINX/SSL, DOCKER, CRON (v3.0) ==================== */}
+      {/* ==================== NGINX/SSL, DOCKER, CRON (v3.0) & ENTERPRISE SRE (v4.0) ==================== */}
       {tab === 'nginx' && <NginxSslConsole />}
       {tab === 'docker' && <DockerConsole />}
       {tab === 'cron' && <CronConsole />}
+      {tab === 'ha' && <HaRedisNginxConsole />}
+      {tab === 'security' && <SecurityNtpConsole />}
+      {tab === 'postgres' && <PostgresAdminConsole />}
+      {tab === 'k8s' && <K8sCiCdConsole />}
+      {tab === 'storage' && <StorageNetEnterpriseConsole />}
 
       {/* ==================== 6. VISOR DE EVENTOS ==================== */}
       {tab === 'events' && (

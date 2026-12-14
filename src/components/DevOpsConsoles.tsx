@@ -220,7 +220,7 @@ export const DockerConsole: React.FC = () => {
 };
 
 export const CronConsole: React.FC = () => {
-  const { state, fixCronScriptPermissions } = useLab();
+  const { state, fixCronScriptPermissions, deleteCronJob, updateCronScriptPath } = useLab();
 
   return (
     <div className="bg-[#12101c] border border-[#272238] rounded-xl p-5 space-y-4">
@@ -230,7 +230,7 @@ export const CronConsole: React.FC = () => {
           Tareas Programadas (Cron) & Scripts de Automatización
         </h2>
         <p className="text-xs text-zinc-400">
-          Revisa la expresión cron, permisos de ejecución y último código de salida (<code className="text-cyan-300">crontab -l</code>).
+          Revisa la expresión cron, edita rutas rotas, corrige permisos (<code className="text-cyan-300">chmod +x</code>) o elimina tareas maliciosas.
         </p>
       </div>
 
@@ -244,12 +244,17 @@ export const CronConsole: React.FC = () => {
                 ok ? 'bg-[#09090b] border-[#272238]' : 'bg-rose-500/5 border-rose-500/50'
               }`}
             >
-              <div className="space-y-1 font-mono text-xs">
+              <div className="space-y-1.5 font-mono text-xs flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2 py-0.5 rounded bg-purple-600/20 border border-purple-500/40 text-purple-300 font-bold">
                     {job.schedule}
                   </span>
-                  <span className="text-cyan-300 font-semibold">{job.scriptPath}</span>
+                  <input
+                    type="text"
+                    value={job.scriptPath}
+                    onChange={(e) => updateCronScriptPath(job.id, e.target.value)}
+                    className="bg-[#12101c] border border-[#272238] focus:border-cyan-500 rounded px-2 py-0.5 text-cyan-300 font-semibold outline-none min-w-[220px]"
+                  />
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] border ${
                       job.permissions.includes('x')
@@ -267,14 +272,22 @@ export const CronConsole: React.FC = () => {
                 </div>
               </div>
 
-              {!ok && (
+              <div className="flex items-center gap-2 shrink-0">
+                {!ok && (
+                  <button
+                    onClick={() => fixCronScriptPermissions(job.id)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-semibold cursor-pointer transition"
+                  >
+                    chmod +x & Ejecutar
+                  </button>
+                )}
                 <button
-                  onClick={() => fixCronScriptPermissions(job.id)}
-                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-semibold shrink-0 cursor-pointer transition"
+                  onClick={() => deleteCronJob(job.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 border border-rose-500/40 text-rose-300 text-xs font-mono cursor-pointer transition"
                 >
-                  chmod +x & Ejecutar
+                  Eliminar
                 </button>
-              )}
+              </div>
             </div>
           );
         })}

@@ -454,6 +454,148 @@ journalctl -u nginx                        -> Revisa logs específicos de una un
       'En caídas totales, seguir el orden de dependencias: Disco → Red/Firewall → BD → Contenedores/Web → RAID.',
     ],
   },
+  {
+    id: 'bloque-14-redes-enterprise',
+    number: 14,
+    title: 'Redes Enterprise (STP, Trunk 802.1Q, MTU, NTP/Kerberos y SPF/DKIM/DMARC)',
+    subtitle: 'Prevención de bucles L2, fragmentación en túneles VPN, sincronización de relojes en dominio y autenticación de correo.',
+    level: 'Nivel 2',
+    estimatedMin: 22,
+    sections: [
+      {
+        heading: '14.1 Spanning Tree (STP), Trunking 802.1Q y MTU en Túneles VPN',
+        body: 'Conectar dos enlaces entre switches sin STP (Spanning Tree Protocol) genera una tormenta de broadcast que satura toda la LAN en segundos. En puertos Trunk 802.1Q deben declararse explícitamente todas las VLANs permitidas (ej. VLAN 10 y VLAN 20). En túneles VPN (WireGuard/IPsec), las cabeceras de cifrado reducen la carga útil: un MTU de 1500 causa fragmentación bloqueada en HTTPS mientras el ping pequeño funciona; el estándar WireGuard es MTU 1420.',
+        example: {
+          title: 'Pruebas de MTU, NTP y SPF/DMARC desde consola',
+          code: `ping -f -l 1472 192.168.20.10   -> Prueba paquetes sin fragmentar (DF=1) hacia Sucursal Norte.
+chronyc tracking                -> Verifica clock skew (Kerberos tolera máximo 5 minutos).
+chronyc makestep                -> Resincroniza el reloj inmediatamente con NTP.
+dig sysforge.local TXT          -> Audita registros SPF (v=spf1) y DMARC (v=DMARC1).`,
+        },
+      },
+      {
+        heading: '14.2 NTP/Kerberos, GPOs, Archivo hosts y Fail2Ban',
+        body: 'Kerberos rechaza tickets si el reloj del servidor se desfasa más de 5 minutos (KRB_AP_ERR_SKEW). Ante errores que solo ocurren en un PC, revisa /etc/hosts (override local que ignora DNS). Para directivas aplicadas en Windows usa gpresult /r; para bloqueos SSH accidentales consulta fail2ban-client status sshd.',
+      },
+    ],
+    checklist: [
+      'Validar STP activo ante latencia masiva súbita en la LAN.',
+      'Probar MTU con ping -f -l 1472 cuando el ping básico responde pero HTTPS se cuelga.',
+      'Mantener offset NTP < 5s con chronyc makestep.',
+      'Revisar /etc/hosts si un único equipo resuelve una IP distinta al resto.',
+    ],
+  },
+  {
+    id: 'bloque-15-storage-postgresql',
+    number: 15,
+    title: 'Storage Avanzado (LVM, Inodos, fstab, NFS) y PostgreSQL Admin',
+    subtitle: 'Expansión en caliente sin downtime, agotamiento de inodos, locks/deadlocks, pg_hba.conf, índices y replicación WAL.',
+    level: 'Nivel 2',
+    estimatedMin: 25,
+    sections: [
+      {
+        heading: '15.1 LVM Online, Inodos (df -i), /etc/fstab y NFS',
+        body: 'LVM permite ampliar volúmenes lógicos en caliente en dos pasos obligatorios: primero ampliar el bloque lógico (lvextend -l +100%FREE) y luego expandir el sistema de archivos (resize2fs). Si df -h muestra espacio libre pero el sistema devuelve ENOSPC, revisa los inodos con df -i. En /etc/fstab un UUID erróneo impide montar con mount -a; en NFS, /etc/exports requiere modo rw y recarga con exportfs -ra.',
+      },
+      {
+        heading: '15.2 Diagnóstico Avanzado de PostgreSQL',
+        body: 'Usa pg_stat_activity para detectar sesiones "idle in transaction" o bloqueos exclusivos (LOCK TABLE) y termínalas con pg_terminate_backend(pid). Si un contenedor o pod Kubernetes recibe "no pg_hba.conf entry", autoriza su CIDR en pg_hba.conf. Ante queries lentas de 25s por Full Table Scan, crea el índice faltante (CREATE INDEX); ante errores de privilegio aplica GRANT.',
+        example: {
+          title: 'Comandos esenciales de Storage y PostgreSQL',
+          code: `df -i                                                   -> Revisa agotamiento de inodos.
+lvextend -l +100%FREE /dev/vg_data/lv_data && resize2fs /dev/vg_data/lv_data
+psql -c "SELECT * FROM pg_stat_activity;"               -> Detecta locks y sesiones colgadas.
+psql -c "SELECT pg_terminate_backend(4299);"            -> Termina PID bloqueante.
+psql -c "GRANT ALL ON TABLE inventario TO app_user;"    -> Restaura permisos SQL.`,
+        },
+      },
+    ],
+    checklist: [
+      'Comprobar siempre tanto df -h como df -i ante errores ENOSPC.',
+      'Validar /etc/fstab con mount -a antes de reiniciar un servidor Linux.',
+      'Terminar sesiones bloqueantes en pg_stat_activity antes de reiniciar toda la BD.',
+      'Mantener subredes Docker/K8s autorizadas en pg_hba.conf.',
+    ],
+  },
+  {
+    id: 'bloque-16-ha-redis-waf',
+    number: 16,
+    title: 'Alta Disponibilidad (HAProxy, Keepalived VIP), Redis y Seguridad WAF',
+    subtitle: 'Balanceo de carga, failover VRRP, políticas de memoria Redis, timeouts/CORS/TLS 1.3 en Nginx y mitigación DDoS L7.',
+    level: 'Nivel 2',
+    estimatedMin: 22,
+    sections: [
+      {
+        heading: '16.1 HAProxy, Keepalived VIP y Sticky Sessions',
+        body: 'Keepalived usa VRRP para mover una Virtual IP (VIP 192.168.10.5) automáticamente del balanceador primario al secundario ante fallos. HAProxy reparte tráfico entre backends (app-01, app-02) validando /health; si las sesiones se pierden al rebotar entre nodos, habilita Sticky Sessions o centraliza sesiones en Redis. Cuando HAProxy termina SSL y habla HTTP con Nginx, envía X-Forwarded-Proto https para evitar bucles ERR_TOO_MANY_REDIRECTS.',
+      },
+      {
+        heading: '16.2 Redis OOM, Nginx Avanzado y WAF/Rate-Limiting',
+        body: 'Con maxmemory-policy=noeviction, Redis bloquea escrituras al llenarse (OOM). Cambiar a allkeys-lru desaloja claves menos usadas automáticamente. En Nginx: 413 requiere subir client_max_body_size; 504 requiere subir proxy_read_timeout; cadena SSL incompleta requiere fullchain.pem; hardening exige TLSv1.2/1.3 + HSTS y rate-limiting + Fail2Ban contra ataques L7.',
+      },
+    ],
+    checklist: [
+      'Confirmar ambos backends UP y Keepalived activo sirviendo la VIP.',
+      'Cambiar Redis a allkeys-lru ante errores OOM command not allowed.',
+      'Usar fullchain.pem, TLS >= 1.2 y HSTS en producción.',
+      'Ajustar excepciones del WAF ante falsos positivos 403 sin apagar la protección.',
+    ],
+  },
+  {
+    id: 'bloque-17-kubernetes-cicd',
+    number: 17,
+    title: 'Fundamentos Prácticos de Kubernetes (Pods, Services, Probes, Rollbacks) y CI/CD',
+    subtitle: 'Triaje rápido de ImagePullBackOff, OOMKilled, CrashLoopBackOff, Pending, NetworkPolicies y despliegues seguros.',
+    level: 'Nivel 2',
+    estimatedMin: 24,
+    sections: [
+      {
+        heading: '17.1 Estados Críticos de Pods y Comandos kubectl',
+        body: 'ImagePullBackOff indica tag de imagen inexistente o credenciales de registro fallidas; OOMKilled (Exit 137) indica que el contenedor superó limits.memory; CrashLoopBackOff suele deberse a Secrets faltantes (JWT_SECRET), BD saturada o una Liveness Probe con initialDelaySeconds demasiado corto; Pending ocurre cuando los nodos están Cordoned o el CPU request supera la capacidad disponible.',
+        example: {
+          title: 'Flujo de diagnóstico Kubernetes en producción',
+          code: `kubectl get pods                                -> Visión global de estados y reinicios.
+kubectl describe pod api-inventario             -> Eventos exactos (ImagePull, OOM, Scheduling).
+kubectl logs api-inventario                     -> Error de aplicación o Secret faltante.
+kubectl uncordon worker-02                      -> Permite programar pods nuevamente en el nodo.
+kubectl rollout undo deployment/api-inventario  -> Rollback inmediato ante versión con 500s.`,
+        },
+      },
+      {
+        heading: '17.2 Services, Ingress, NetworkPolicies y Pipelines CI/CD',
+        body: 'Si los pods están Running pero el Service da timeout, revisa selector y targetPort. Si Ingress devuelve 404, verifica el nombre del Service backend. Si los pods no alcanzan la base de datos, revisa la NetworkPolicy. En CI/CD, tokens expirados frenan el stage Test y deben rotarse antes de relanzar el pipeline.',
+      },
+    ],
+    checklist: [
+      'Usar kubectl describe pod y kubectl logs antes de reiniciar un Deployment.',
+      'Ante errores 500 masivos tras un despliegue, ejecutar kubectl rollout undo inmediatamente.',
+      'Verificar selector/targetPort del Service, backend del Ingress y NetworkPolicies.',
+    ],
+  },
+  {
+    id: 'bloque-18-crisis-sre',
+    number: 18,
+    title: 'Gestión de Crisis SRE (Fallos en Cascada y Orden de Recuperación)',
+    subtitle: 'Metodología Site Reliability Engineering para contener intrusiones, auditar ISO 27001 y superar caídas totales.',
+    level: 'Nivel 2',
+    estimatedMin: 20,
+    sections: [
+      {
+        heading: '18.1 Orden de Recuperación por Dependencias (Operación Apocalipsis)',
+        body: 'Cuando 4 a 6 subsistemas caen en cascada tras un apagón o un despliegue fallido, intentar arreglar la capa web primero es inútil porque sus dependencias están muertas. El orden determinista SRE es: 1) Almacenamiento físico y espacio (/var, inodos, RAID /dev/md0, fstab), 2) Red y tiempo (NTP, Switch/VLANs, Firewall UFW, Rutas/VPN), 3) Datos y Caché (PostgreSQL + pg_hba + Redis), 4) Cómputo y Orquestación (Docker / Kubernetes Secrets & Rollbacks), 5) Balanceo y Borde (HAProxy VIP, Nginx, SSL/TLS).',
+      },
+      {
+        heading: '18.2 Contención Blue Team y Hardening ISO 27001',
+        body: 'Ante una intrusión activa: bloquea cuentas backdoor en AD, elimina persistencia en Cron, cierra puertos inseguros en claro (21 FTP, 23 Telnet) y banea IPs atacantes en Fail2Ban. Valida finalmente que Telemetry Watch marque 100% de salud SLA.',
+      },
+    ],
+    checklist: [
+      'Estabilizar siempre primero almacenamiento (/var, inodos, RAID) y red base.',
+      'Levantar PostgreSQL y Redis antes de reiniciar contenedores/pods de API.',
+      'Restaurar Keepalived VIP y reglas UFW para devolver tráfico a los usuarios.',
+      'Confirmar 0 alertas activas en Telemetry Watch antes de cerrar la crisis.',
+    ],
+  },
 ];
 
 export function chapterToMarkdown(chapter: ManualChapter): string {

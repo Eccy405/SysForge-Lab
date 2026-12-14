@@ -1,13 +1,16 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   HelpCircle,
   Play,
   RotateCcw,
+  Search,
   ShieldCheck,
   Ticket,
   Upload,
@@ -21,6 +24,20 @@ interface TicketCenterModuleProps {
   onNavigate: (mod: ModuleId) => void;
 }
 
+type ActFilter = 'all' | 'act1_3' | 'act4' | 'act5' | 'act6' | 'act7' | 'act8';
+
+const ACT_TABS: { id: ActFilter; label: string; min: number; max: number }[] = [
+  { id: 'all', label: 'Todos (100)', min: 1, max: 100 },
+  { id: 'act1_3', label: 'Acto I–III (1–42)', min: 1, max: 42 },
+  { id: 'act4', label: 'Acto IV: Red & ID (43–54)', min: 43, max: 54 },
+  { id: 'act5', label: 'Acto V: Storage & PG (55–66)', min: 55, max: 66 },
+  { id: 'act6', label: 'Acto VI: HA & WAF (67–78)', min: 67, max: 78 },
+  { id: 'act7', label: 'Acto VII: K8s & CI/CD (79–90)', min: 79, max: 90 },
+  { id: 'act8', label: 'Acto VIII: Crisis SRE (91–100)', min: 91, max: 100 },
+];
+
+const PAGE_SIZE = 10;
+
 export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNavigate }) => {
   const {
     state,
@@ -33,6 +50,12 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
   } = useLab();
 
   const [selectedId, setSelectedId] = useState<string>(state.activeTicketId || TICKETS[0].id);
+  const [actFilter, setActFilter] = useState<ActFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'done'>('all');
+  const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+
   const [showHint, setShowHint] = useState(false);
   const [validationFeedback, setValidationFeedback] = useState<{
     ok: boolean;
@@ -46,6 +69,33 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
   const selectedTicket = TICKETS.find((t) => t.id === selectedId) ?? TICKETS[0];
   const isLoaded = state.activeTicketId === selectedTicket.id;
   const completedRecord = progress.completed[selectedTicket.id];
+
+  const filteredTickets = useMemo(() => {
+    const actCfg = ACT_TABS.find((a) => a.id === actFilter) || ACT_TABS[0];
+    const q = search.trim().toLowerCase();
+    return TICKETS.filter((tk, idx) => {
+      const num = idx + 1;
+      if (num < actCfg.min || num > actCfg.max) return false;
+      const done = Boolean(progress.completed[tk.id]);
+      if (statusFilter === 'pending' && done) return false;
+      if (statusFilter === 'done' && !done) return false;
+      if (priorityFilter !== 'ALL' && tk.priority !== priorityFilter) return false;
+      if (q) {
+        return (
+          tk.code.toLowerCase().includes(q) ||
+          tk.title.toLowerCase().includes(q) ||
+          tk.category.toLowerCase().includes(q) ||
+          tk.symptom.toLowerCase().includes(q) ||
+          String(num) === q
+        );
+      }
+      return true;
+    });
+  }, [actFilter, statusFilter, priorityFilter, search, progress.completed]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTickets.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageTickets = filteredTickets.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const handleLoad = (id: string) => {
     setSelectedId(id);
@@ -89,7 +139,7 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Barra superior de progreso y persistencia JSON */}
       <div className="bg-[#12101c] border border-[#272238] rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -138,11 +188,85 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               setValidationFeedback(null);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090b] hover:bg-amber-600/20 border border-[#272238] text-xs text-zinc-400 hover:text-amber-300 font-medium cursor-pointer transition"
-            title="Restaurar red y servicios al estado limpio"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Lab
           </button>
+        </div>
+      </div>
+
+      {/* Pestañas por Acto / Especialidad + Filtros */}
+      <div className="bg-[#12101c] border border-[#272238] rounded-xl p-3 space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          {ACT_TABS.map((act) => (
+            <button
+              key={act.id}
+              onClick={() => {
+                setActFilter(act.id);
+                setPage(1);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                actFilter === act.id
+                  ? 'bg-purple-600 text-white border-purple-500 glow-purple'
+                  : 'bg-[#09090b] border-[#272238] text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              {act.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Buscar por ID, título, tecnología o síntoma..."
+              className="w-full bg-[#09090b] border border-[#272238] focus:border-purple-500 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 text-xs font-mono">
+            {([
+              { id: 'all', label: 'Todos' },
+              { id: 'pending', label: 'Pendientes' },
+              { id: 'done', label: 'Resueltos' },
+            ] as const).map((st) => (
+              <button
+                key={st.id}
+                onClick={() => {
+                  setStatusFilter(st.id);
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                  statusFilter === st.id
+                    ? 'bg-cyan-600/25 border-cyan-500 text-cyan-200'
+                    : 'bg-[#09090b] border-[#272238] text-zinc-400'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={priorityFilter}
+            onChange={(e) => {
+              setPriorityFilter(e.target.value);
+              setPage(1);
+            }}
+            className="bg-[#09090b] border border-[#272238] rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-200"
+          >
+            <option value="ALL">Prioridad: Todas</option>
+            <option value="Crítica">Crítica</option>
+            <option value="Alta">Alta</option>
+            <option value="Media">Media</option>
+          </select>
         </div>
       </div>
 
@@ -153,59 +277,81 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Bandeja de 14 tickets */}
-        <aside className="lg:col-span-5 bg-[#12101c] border border-[#272238] rounded-xl p-4 flex flex-col gap-2.5 max-h-[calc(100vh-260px)] overflow-y-auto">
+        {/* Bandeja paginada */}
+        <aside className="lg:col-span-5 bg-[#12101c] border border-[#272238] rounded-xl p-4 flex flex-col gap-2.5">
           <div className="flex items-center justify-between pb-2 border-b border-[#272238]">
             <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
               <Ticket className="w-4 h-4 text-purple-400" />
-              Bandeja de Incidentes ({TICKETS.length} Casos)
+              Resultados ({filteredTickets.length})
             </h2>
-            <span className="text-[11px] font-mono text-zinc-500">ITSM Queue</span>
+            <div className="flex items-center gap-1.5 text-xs font-mono text-zinc-400">
+              <button
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="p-1 rounded bg-[#09090b] border border-[#272238] disabled:opacity-30 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span>
+                {safePage}/{totalPages}
+              </span>
+              <button
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1 rounded bg-[#09090b] border border-[#272238] disabled:opacity-30 cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          {TICKETS.map((tk) => {
-            const done = Boolean(progress.completed[tk.id]);
-            const active = state.activeTicketId === tk.id;
-            const selected = selectedTicket.id === tk.id;
+          <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
+            {pageTickets.map((tk) => {
+              const done = Boolean(progress.completed[tk.id]);
+              const active = state.activeTicketId === tk.id;
+              const selected = selectedTicket.id === tk.id;
+              const globalNum = TICKETS.findIndex((x) => x.id === tk.id) + 1;
 
-            return (
-              <button
-                key={tk.id}
-                onClick={() => {
-                  setSelectedId(tk.id);
-                  setShowHint(false);
-                  setValidationFeedback(null);
-                }}
-                className={`text-left p-3 rounded-xl border transition cursor-pointer ${
-                  selected
-                    ? 'bg-purple-600/15 border-purple-500/70 glow-purple'
-                    : done
-                    ? 'bg-emerald-500/5 border-emerald-500/30 hover:border-emerald-400/50'
-                    : 'bg-[#09090b] border-[#241f35] hover:border-purple-500/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <div className="flex items-center gap-2 font-mono text-[11px]">
-                    <span className="text-purple-400 font-bold">{tk.code}</span>
-                    <span className={`px-1.5 py-0.5 rounded border text-[10px] ${priorityBadge(tk.priority)}`}>
-                      {tk.priority}
-                    </span>
-                    {active && (
-                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px]">
-                        EN CURSO
+              return (
+                <button
+                  key={tk.id}
+                  onClick={() => {
+                    setSelectedId(tk.id);
+                    setShowHint(false);
+                    setValidationFeedback(null);
+                  }}
+                  className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                    selected
+                      ? 'bg-purple-600/15 border-purple-500/70 glow-purple'
+                      : done
+                      ? 'bg-emerald-500/5 border-emerald-500/30 hover:border-emerald-400/50'
+                      : 'bg-[#09090b] border-[#241f35] hover:border-purple-500/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                      <span className="text-zinc-500">#{String(globalNum).padStart(2, '0')}</span>
+                      <span className="text-purple-400 font-bold">{tk.code}</span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] ${priorityBadge(tk.priority)}`}>
+                        {tk.priority}
                       </span>
-                    )}
+                      {active && (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px]">
+                          EN CURSO
+                        </span>
+                      )}
+                    </div>
+                    {done && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
                   </div>
-                  {done && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
-                </div>
-                <div className="text-xs font-semibold text-zinc-100 leading-snug">{tk.title}</div>
-                <div className="text-[11px] text-zinc-500 mt-1 flex items-center justify-between font-mono">
-                  <span>{tk.category}</span>
-                  <span>{tk.affectedHost}</span>
-                </div>
-              </button>
-            );
-          })}
+                  <div className="text-xs font-semibold text-zinc-100 leading-snug">{tk.title}</div>
+                  <div className="text-[11px] text-zinc-500 mt-1 flex items-center justify-between font-mono">
+                    <span className="truncate">{tk.category}</span>
+                    <span className="shrink-0 ml-2">{tk.affectedHost}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </aside>
 
         {/* Detalle del Ticket Seleccionado */}
@@ -247,7 +393,6 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               <p className="text-sm text-zinc-200 leading-relaxed">{selectedTicket.symptom}</p>
             </div>
 
-            {/* Pista opcional */}
             <div>
               <button
                 onClick={() => setShowHint((v) => !v)}
@@ -263,7 +408,6 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
               )}
             </div>
 
-            {/* Resultado de validación */}
             {validationFeedback && (
               <div
                 className={`p-4 rounded-xl border text-xs flex items-start gap-2.5 ${
@@ -302,7 +446,6 @@ export const TicketCenterModule: React.FC<TicketCenterModuleProps> = ({ onNaviga
             )}
           </div>
 
-          {/* Botonera de acción */}
           <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-[#272238]">
             <button
               onClick={() => handleLoad(selectedTicket.id)}

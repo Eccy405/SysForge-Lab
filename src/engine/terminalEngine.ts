@@ -11,6 +11,7 @@ import {
   testHttpHead,
   testTcpConnection,
 } from './networkEngine';
+import { executeV4Command } from './v4TerminalCommands';
 
 export interface CommandExecutionResult {
   output: string;
@@ -56,6 +57,10 @@ export function executeCommand(
   if (cmd === 'clear' || cmd === 'cls') {
     return { output: '', status: 'info', clear: true };
   }
+
+  // Comandos Enterprise & SRE v4.0 (chronyc, fail2ban, kubectl, psql, redis-cli, lvm, df -i, etc.)
+  const v4Result = executeV4Command(state, hostId, cmd, args, trimmed);
+  if (v4Result) return v4Result;
 
   if (cmd === 'help') {
     if (isLinux) {

@@ -71,7 +71,13 @@ export function areVlansCompatible(state: LabState, fromId: NodeId, toId: NodeId
     };
   }
 
-  // Entre VLAN 10 (Corporativa) y VLAN 20 (Servidores) requiere enrutamiento inter-VLAN
+  // Entre VLAN 10 (Corporativa) y VLAN 20 (Servidores) requiere enrutamiento inter-VLAN y Trunk con VLAN 20
+  if (!state.enterpriseNetStorage.trunkAllowVlan20 && (portA.vlan === 20 || portB.vlan === 20)) {
+    return {
+      ok: false,
+      reason: 'Puerto Trunk 802.1Q no permite tráfico etiquetado de VLAN 20 (Servidores).',
+    };
+  }
   if (!state.interVlanRouting) {
     return {
       ok: false,
@@ -231,6 +237,23 @@ export function queryDnsZone(
   const src = state.nodes[fromId];
   const cleanDomain = domain.trim().toLowerCase().replace(/\.$/, '');
   const dnsIp = src.nic.dns.trim();
+
+  // Verificar override en archivo /etc/hosts del cliente si existe
+  if (recordType === 'A' && state.security.clientHostsOverride[cleanDomain]) {
+    return {
+      resolved: true,
+      ip: state.security.clientHostsOverride[cleanDomain],
+      records: [
+        {
+          type: 'A',
+          name: cleanDomain,
+          value: state.security.clientHostsOverride[cleanDomain],
+          ttl: 0,
+        },
+      ],
+      serverUsed: '/etc/hosts (local override)',
+    };
+  }
 
   if (!src.nic.cableConnected) {
     return { resolved: false, serverUsed: dnsIp || 'N/A', error: 'Sin enlace físico de red.' };
@@ -773,16 +796,19 @@ export function requestDhcpLease(state: LabState, nodeId: NodeId): {
   }
 
   const dhcpRunning = state.services.dhcp.status === 'running' && state.nodes['srv-main'].nic.cableConnected;
-  if (!dhcpRunning) {
+  if (!dhcpRunning || state.enterpriseNetStorage.dhcpScopeUsed >= state.enterpriseNetStorage.dhcpScopeTotal) {
     const lastOctet = 40 + (nodeId.charCodeAt(nodeId.length - 1) % 150);
     const apipaIp = `169.254.82.${lastOctet}`;
+    const reason = !dhcpRunning
+      ? 'No se pudo contactar al servidor DHCP.'
+      : `DHCP Scope agotado (${state.enterpriseNetStorage.dhcpScopeUsed}/${state.enterpriseNetStorage.dhcpScopeTotal} leases ocupados).`;
     return {
       ip: apipaIp,
       subnetMask: '255.255.0.0',
       gateway: '',
       dns: '',
       isApipa: true,
-      message: `No se pudo contactar al servidor DHCP. Se asignó dirección APIPA automática ${apipaIp}/16.`,
+      message: `${reason} Se asignó dirección APIPA automática ${apipaIp}/16.`,
     };
   }
 

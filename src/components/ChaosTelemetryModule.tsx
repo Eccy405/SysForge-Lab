@@ -109,6 +109,48 @@ export const ChaosTelemetryModule: React.FC<ChaosTelemetryModuleProps> = ({ onNa
       });
     }
   }
+  if (!state.haProxy.keepalivedActive || state.haProxy.vipOwner === 'none') {
+    alerts.push({
+      severity: 'critical',
+      title: `HAProxy VIP ${state.haProxy.vip} Caída`,
+      detail: 'Keepalived VRRP inactivo o sin nodo propietario.',
+      module: 'admin',
+    });
+  }
+  if (state.redis.oomError) {
+    alerts.push({
+      severity: 'critical',
+      title: 'Redis OOM (maxmemory llena)',
+      detail: `Política ${state.redis.policy} bloqueando escrituras.`,
+      module: 'admin',
+    });
+  }
+  for (const dep of state.k8s.deployments) {
+    if (dep.status !== 'Running' || dep.badVersion500) {
+      alerts.push({
+        severity: 'critical',
+        title: `K8s Deployment: ${dep.name}`,
+        detail: dep.badVersion500 ? 'Errores 500 masivos (requiere rollback).' : `Estado: ${dep.status}.`,
+        module: 'admin',
+      });
+    }
+  }
+  if (Math.abs(state.security.ntpOffsetSeconds) > 5) {
+    alerts.push({
+      severity: 'warn',
+      title: `Clock Skew NTP (${state.security.ntpOffsetSeconds}s)`,
+      detail: 'Desfase de reloj afectando Kerberos/TLS.',
+      module: 'terminal',
+    });
+  }
+  if (state.enterpriseNetStorage.tmpInodePercent >= 90) {
+    alerts.push({
+      severity: 'critical',
+      title: `Inodos /tmp al ${state.enterpriseNetStorage.tmpInodePercent}%`,
+      detail: 'Ejecuta df -i y limpia /tmp/session-spam.',
+      module: 'terminal',
+    });
+  }
 
   const slaHealth = Math.max(0, 100 - alerts.length * 15);
   const activeChaos = state.activeChaos;

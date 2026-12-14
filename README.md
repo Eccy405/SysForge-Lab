@@ -6,16 +6,13 @@ SysForge Lab es una estación de ingeniería interactiva diseñada para formar t
 
 ---
 
-## Módulos Incluidos (v3.0 — Nivel 1, Nivel 2, Nivel 3+ DevOps & Modo Caos)
+## Módulos Incluidos (v4.0 — Enterprise & SRE Edition • 100 Tickets)
 
-1. **Manual Técnico TI Completo (13 Bloques + Exportación `.md`)**
+1. **Manual Técnico TI Completo (18 Bloques + Exportación `.md`)**
    - Bloques 1–7: Hardware/BIOS, Cableado UTP, Redes TCP/IP, Windows/AD, Linux, Impresión/Proxy y Troubleshooting OSI.
-   - **Bloque 8 — Diccionario Completo de Comandos (Windows, AD, Linux y DevOps):** 47 fichas estructuradas con buscador rápido por nombre o síntoma.
-   - **Bloque 9 — Firewalls, VLANs y Segmentación de Red (802.1Q).**
-   - **Bloque 10 — DNS Avanzado, SSH/RDP, RAID y Backups 3-2-1.**
-   - **Bloque 11 — Reverse Proxy (Nginx), Certificados SSL/TLS y Errores HTTP (`502`, `504`, `403`, `certbot`).**
-   - **Bloque 12 — Contenedores (Docker) y Automatización (Cron / Scripts).**
-   - **Bloque 13 — Enrutamiento Estático (`ip route`), NAT, VPN Site-to-Site y Monitoreo (SLA).**
+   - **Bloque 8 — Diccionario Completo de Comandos (Windows, AD, Linux, DevOps & SRE):** 57 fichas estructuradas con buscador rápido por nombre o síntoma.
+   - **Bloques 9–13:** Firewalls/VLANs 802.1Q, DNS Avanzado/SSH/RDP/RAID/Backups, Nginx/SSL, Docker/Cron y Routing/NAT/VPN.
+   - **Bloques 14–18 (Enterprise & SRE):** Redes Enterprise (STP, Trunk, MTU, NTP, SPF/DMARC), Storage LVM/Inodos/NFS & PostgreSQL Admin, HAProxy/Keepalived/Redis/WAF, Kubernetes & CI/CD y Gestión de Crisis SRE.
 
 2. **Talleres Interactivos de Capa Física y Arranque**
    - **Simulador de Ponchado RJ45:** ordenamiento visual de los 8 hilos (`T568A`, `T568B` y `Cable Cruzado`), crimpado y tester virtual de continuidad pin a pin (1–8).
@@ -38,12 +35,14 @@ SysForge Lab es una estación de ingeniería interactiva diseñada para formar t
    - **Gestor de RAID & Backups:** arreglo `/dev/md0` (RAID-1), reemplazo de disco, resync y respaldos `/backups/*.tar.gz`.
    - **Visor de Eventos y Administrador de Tareas:** Event IDs reales, finalización de procesos fugados y monitoreo de particiones Linux.
 
-6. **Centro de Tickets Realistas (42 Escenarios Progresivos — L1 a L3+ Master) + Telemetry Watch & Modo Caos Infinito**
-   - **Tickets 01–14 (Nivel 1):** Capa Física RJ45, BIOS/UEFI, Subred, DNS, IP Duplicada, DHCP/APIPA, Gateway, AD Lockout, Permisos SMB, Print Spooler, Proxy, Fuga CPU/RAM, Disco Linux `/var` al 100% y PostgreSQL.
-   - **Tickets 15–22 (Nivel 2 y Nivel 3):** Firewall UFW, Switch VLAN 30, DNS `A` y `MX`, SSH + `chmod 600`, RDP 3389, RAID-1 `/dev/md0` degradado y recuperación de `/etc/app/config.json` desde `/backups`.
-   - **Tickets 23–32 (Nivel 3+ DevOps & Crisis):** Nginx 502 Bad Gateway, SSL Expirado + `certbot renew`, Docker CrashLoop (`worker-facturas`), Docker + UFW doble causa (`portainer-ui`), Ruta estática a Sucursal Norte (`192.168.20.10`), VPN Site-to-Site `wg0`, Cron `exit 126`, NAT Port Forwarding, Incidente Multi-Capa y Simulacro Final Crisis de Producción.
-   - **Tickets 33–42 (Pack v3.1 Avanzado & Jefe Final):** DNS `CNAME` + Nginx, VLAN + DHCP doble causa (`PC-01`), Dependencia Docker (`redis-cache` → `api-inventario`), Firewall BD (`5432/tcp`), Triple fallo AD/Grupo/SMB (`arojas`), Disco `/var` + Cron `logclean.sh`, Caída total Sucursal Norte (VPN+UFW+Ruta), Portal Público (NAT+SSL), BIOS VT-x + fuga CPU (`PC-03`) y Jefe Final de Auditoría & Hardening (Telnet 23/tcp, Proxy, Backup y recuperación).
-   - **Ventana Desplegable Global, Telemetry Watch & Modo Caos Infinito:** Consulta síntomas, pistas y valida desde cualquier pestaña + generador infinito (**Normal**, **Difícil**, **Crisis Total con reloj SLA de 8 min**) y rangos hasta **Master Systems Architect (42/42)**.
+6. **Centro de Tickets Realistas (100 Escenarios Progresivos — Actos I al VIII) + Telemetry Watch & Modo Caos Infinito**
+   - **Actos I–III (Tickets 01–42):** Fundamentos L1, Redes/AD/Linux, L2/L3 DevOps (UFW, VLANs, DNS, SSH/RDP, RAID, Backups, Nginx/SSL, Docker, VPN, Cron, NAT y Hardening).
+   - **Acto IV (Tickets 43–54):** DHCP Scope, Clock Skew NTP/Kerberos, MTU, STP, Trunk 802.1Q, SPF/DMARC, `/etc/hosts`, Fail2Ban, GPO, Inodos y SSH/Sudoers.
+   - **Acto V (Tickets 55–66):** LVM Online (`lvextend`/`resize2fs`), `/etc/fstab`, NFS, PostgreSQL (`max_connections`, deadlocks, `pg_hba.conf`, `GRANT`, réplica, índices y `pg_wal`).
+   - **Acto VI (Tickets 67–78):** HAProxy, Keepalived VIP, Sticky Sessions, Redis OOM (`allkeys-lru`), Nginx `413`/`504`/CORS/TLS 1.3/HSTS, WAF y DDoS L7.
+   - **Acto VII (Tickets 79–90):** Mini-Kubernetes (`ImagePullBackOff`, `OOMKilled`, `CrashLoopBackOff`, Service, `Pending`/`Cordoned`, Liveness Probe, Ingress, CI/CD, Rollback y NetworkPolicies).
+   - **Acto VIII (Tickets 91–100):** 10 Simulacros de Crisis Empresarial (Blue Team, Black Friday, Desastre Storage, ISO 27001 y **Operación Apocalipsis 100/100**).
+   - **UX de 100 Tickets, Ventana Desplegable Global, Telemetry Watch & Modo Caos:** Pestañas por Acto, filtros, paginación y progresión hasta **Staff SRE & Principal Architect (100/100)**.
 
 ---
 

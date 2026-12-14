@@ -141,6 +141,127 @@ export interface ChaosStats {
   bestSlaSeconds: number | null;
 }
 
+// ==================== v4.0 ENTERPRISE & SRE ENTITIES ====================
+export interface HaBackend {
+  name: 'app-01' | 'app-02';
+  ip: string;
+  port: number;
+  status: 'UP' | 'DOWN';
+  weight: number;
+}
+
+export interface HaProxyState {
+  vip: string;
+  vrrpPrimaryPriority: number;
+  vrrpBackupPriority: number;
+  keepalivedActive: boolean;
+  vipOwner: 'lb-01' | 'lb-02' | 'none';
+  stickySessions: boolean;
+  xForwardedProto: boolean;
+  backends: HaBackend[];
+}
+
+export interface RedisState {
+  maxmemoryMb: number;
+  usedMemoryMb: number;
+  policy: 'noeviction' | 'allkeys-lru';
+  oomError: boolean;
+}
+
+export interface NginxAdvancedState {
+  clientMaxBodySizeMb: number;
+  proxyReadTimeoutSec: number;
+  duplicateHttpsRedirect: boolean;
+  sslCertFile: 'fullchain.pem' | 'cert.pem';
+  rateLimitingEnabled: boolean;
+  corsOrigin: string;
+  tlsMinVersion: 'TLSv1.0' | 'TLSv1.2' | 'TLSv1.3';
+  hstsEnabled: boolean;
+}
+
+export interface SecurityState {
+  fail2banActive: boolean;
+  bannedIps: string[];
+  wafEnabled: boolean;
+  wafSqlFalsePositiveBlocked: boolean;
+  ntpOffsetSeconds: number;
+  sudoUsers: string[];
+  authorizedKeysPerm: string;
+  gpoBlockScripts: boolean;
+  clientHostsOverride: Record<string, string>;
+}
+
+export interface PgActivity {
+  pid: number;
+  user: string;
+  state: 'active' | 'idle in transaction' | 'waiting';
+  query: string;
+  blocking?: boolean;
+}
+
+export interface PostgresAdminState {
+  maxConnections: number;
+  activeConnections: PgActivity[];
+  pgHbaAllowedCidrs: string[];
+  appUserGranted: boolean;
+  replicaLagSeconds: number;
+  replicaRunning: boolean;
+  hasInventarioIndex: boolean;
+  walArchiveError: boolean;
+  walUsagePercent: number;
+}
+
+export interface K8sNode {
+  name: string;
+  status: 'Ready' | 'NotReady' | 'Cordoned';
+  diskFull?: boolean;
+}
+
+export interface K8sDeployment {
+  name: string;
+  image: string;
+  previousImage: string;
+  memoryLimitMi: number;
+  cpuRequestM: number;
+  livenessDelaySec: number;
+  status: 'Running' | 'CrashLoopBackOff' | 'ImagePullBackOff' | 'OOMKilled' | 'Pending';
+  badVersion500?: boolean;
+  logs: string[];
+}
+
+export interface K8sState {
+  nodes: K8sNode[];
+  deployments: K8sDeployment[];
+  secrets: Record<string, string>;
+  serviceSelectorOk: boolean;
+  serviceTargetPort: number;
+  ingressBackend: string;
+  ingressTlsValid: boolean;
+  networkPolicyAllowDb: boolean;
+  pipeline: {
+    stage: 'Build' | 'Test' | 'Deploy';
+    status: 'Passed' | 'Failed';
+    tokenValid: boolean;
+    lastLog: string;
+  };
+}
+
+export interface EnterpriseNetStorageState {
+  dhcpScopeUsed: number;
+  dhcpScopeTotal: number;
+  wgMtu: number;
+  stpEnabled: boolean;
+  trunkAllowVlan20: boolean;
+  lvmVgFreeGb: number;
+  lvmLvSizeGb: number;
+  lvmFsSizeGb: number;
+  tmpInodePercent: number;
+  fstabValid: boolean;
+  backupMounted: boolean;
+  nfsExportMode: 'rw' | 'ro';
+  nfsExported: boolean;
+}
+
 export interface NicConfig {
   cableConnected: boolean;
   mode: 'dhcp' | 'static';
@@ -289,6 +410,14 @@ export interface LabState {
   vpnTunnelUp: boolean;
   cronJobs: CronJob[];
   activeChaos: ChaosScenario | null;
+  // v4.0 Enterprise & SRE State
+  haProxy: HaProxyState;
+  redis: RedisState;
+  nginxAdvanced: NginxAdvancedState;
+  security: SecurityState;
+  postgresAdmin: PostgresAdminState;
+  k8s: K8sState;
+  enterpriseNetStorage: EnterpriseNetStorageState;
   // Core
   adUsers: AdUser[];
   processes: SystemProcess[];

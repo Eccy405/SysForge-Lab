@@ -5,12 +5,19 @@ import type {
   ChaosDifficulty,
   ChaosStats,
   DnsRecord,
+  EnterpriseNetStorageState,
   FirewallRule,
+  HaProxyState,
+  K8sState,
   LabState,
+  NginxAdvancedState,
   NicConfig,
   NodeId,
+  PostgresAdminState,
   ProgressData,
+  RedisState,
   Rj45State,
+  SecurityState,
   ServiceKey,
   TerminalEntry,
   VlanId,
@@ -53,13 +60,13 @@ export function getTechnicalRank(completedCount: number): {
   level: string;
   color: string;
 } {
-  if (completedCount >= 42) return { title: 'Master Systems Architect', level: 'L3+ Master', color: 'text-purple-400' };
-  if (completedCount >= 35) return { title: 'Principal Infrastructure Architect', level: 'L3+ Principal', color: 'text-fuchsia-400' };
-  if (completedCount >= 28) return { title: 'Ingeniero DevOps', level: 'L3+ DevOps', color: 'text-cyan-400' };
-  if (completedCount >= 21) return { title: 'Arquitecto SysAdmin', level: 'L3 Senior', color: 'text-sky-400' };
-  if (completedCount >= 14) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-emerald-400' };
-  if (completedCount >= 7) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-teal-400' };
-  if (completedCount >= 3) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
+  if (completedCount >= 100) return { title: 'Staff SRE & Principal Architect', level: '100/100 Legend', color: 'text-purple-400' };
+  if (completedCount >= 80) return { title: 'Site Reliability Engineer (SRE)', level: 'L4 SRE', color: 'text-fuchsia-400' };
+  if (completedCount >= 60) return { title: 'Master Systems Architect', level: 'L3+ Master', color: 'text-cyan-400' };
+  if (completedCount >= 42) return { title: 'Principal Infrastructure Architect', level: 'L3+ Principal', color: 'text-sky-400' };
+  if (completedCount >= 28) return { title: 'Ingeniero DevOps', level: 'L3 DevOps', color: 'text-emerald-400' };
+  if (completedCount >= 15) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-teal-400' };
+  if (completedCount >= 5) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
   return { title: 'Aprendiz de Infraestructura', level: 'Trainee', color: 'text-zinc-400' };
 }
 
@@ -105,6 +112,16 @@ interface LabContextValue {
   startChaosMode: (difficulty: ChaosDifficulty) => void;
   validateActiveChaos: () => { ok: boolean; results: { id: string; label: string; ok: boolean; detail: string }[] };
   abandonChaosMode: () => void;
+  // v4.0 Enterprise & SRE Actions
+  updateHaProxy: (fn: (prev: HaProxyState) => HaProxyState) => void;
+  updateRedis: (fn: (prev: RedisState) => RedisState) => void;
+  updateNginxAdvanced: (fn: (prev: NginxAdvancedState) => NginxAdvancedState) => void;
+  updateSecurity: (fn: (prev: SecurityState) => SecurityState) => void;
+  updatePostgresAdmin: (fn: (prev: PostgresAdminState) => PostgresAdminState) => void;
+  updateK8s: (fn: (prev: K8sState) => K8sState) => void;
+  updateEnterpriseNetStorage: (fn: (prev: EnterpriseNetStorageState) => EnterpriseNetStorageState) => void;
+  deleteCronJob: (jobId: string) => void;
+  updateCronScriptPath: (jobId: string, scriptPath: string) => void;
   // Tickets & Terminal
   loadTicket: (ticketId: string) => void;
   resetLab: () => void;
@@ -733,6 +750,39 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState(createBaselineState());
   };
 
+  // ==================== v4.0 ENTERPRISE & SRE ACTIONS ====================
+  const updateHaProxy = (fn: (prev: HaProxyState) => HaProxyState) =>
+    setState((prev) => ({ ...prev, haProxy: fn(prev.haProxy) }));
+
+  const updateRedis = (fn: (prev: RedisState) => RedisState) =>
+    setState((prev) => ({ ...prev, redis: fn(prev.redis) }));
+
+  const updateNginxAdvanced = (fn: (prev: NginxAdvancedState) => NginxAdvancedState) =>
+    setState((prev) => ({ ...prev, nginxAdvanced: fn(prev.nginxAdvanced) }));
+
+  const updateSecurity = (fn: (prev: SecurityState) => SecurityState) =>
+    setState((prev) => ({ ...prev, security: fn(prev.security) }));
+
+  const updatePostgresAdmin = (fn: (prev: PostgresAdminState) => PostgresAdminState) =>
+    setState((prev) => ({ ...prev, postgresAdmin: fn(prev.postgresAdmin) }));
+
+  const updateK8s = (fn: (prev: K8sState) => K8sState) =>
+    setState((prev) => ({ ...prev, k8s: fn(prev.k8s) }));
+
+  const updateEnterpriseNetStorage = (fn: (prev: EnterpriseNetStorageState) => EnterpriseNetStorageState) =>
+    setState((prev) => ({ ...prev, enterpriseNetStorage: fn(prev.enterpriseNetStorage) }));
+
+  const deleteCronJob = (jobId: string) =>
+    setState((prev) => ({ ...prev, cronJobs: prev.cronJobs.filter((j) => j.id !== jobId) }));
+
+  const updateCronScriptPath = (jobId: string, scriptPath: string) =>
+    setState((prev) => ({
+      ...prev,
+      cronJobs: prev.cronJobs.map((j) =>
+        j.id === jobId ? { ...j, scriptPath, lastExitCode: 0, lastOutput: `OK: ${scriptPath} ejecutado.` } : j
+      ),
+    }));
+
   // ==================== TICKETS & TERMINAL ====================
   const loadTicket = (ticketId: string) => {
     const ticket = TICKETS.find((t) => t.id === ticketId);
@@ -874,6 +924,15 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startChaosMode,
       validateActiveChaos,
       abandonChaosMode,
+      updateHaProxy,
+      updateRedis,
+      updateNginxAdvanced,
+      updateSecurity,
+      updatePostgresAdmin,
+      updateK8s,
+      updateEnterpriseNetStorage,
+      deleteCronJob,
+      updateCronScriptPath,
       loadTicket,
       resetLab,
       completeActiveTicket,

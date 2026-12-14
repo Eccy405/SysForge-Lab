@@ -41,6 +41,9 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
     toggleNodeRdp,
     setSwitchPortVlan,
     toggleInterVlanRouting,
+    toggleStaticRoute,
+    updateNatRuleIp,
+    toggleVpnTunnel,
   } = useLab();
 
   const conflicts = detectIpConflicts(state.nodes);
@@ -316,6 +319,86 @@ export const TopologyModule: React.FC<TopologyModuleProps> = ({ onNavigate }) =>
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* Tabla de Enrutamiento (Router), NAT & VPN Site-to-Site (v3.0) */}
+        <div className="bg-[#09090b] border border-[#272238] rounded-xl p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#221d33]">
+            <div>
+              <h3 className="text-xs font-bold text-zinc-100 uppercase tracking-wider">
+                Router GW-CORP-01 — Rutas Estáticas, NAT & VPN Site-to-Site (Sucursal Norte)
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Gestiona la ruta hacia <code className="text-cyan-300">192.168.20.0/24</code>, el túnel <code className="text-purple-300">wg0</code> y Port Forwarding NAT.
+              </p>
+            </div>
+            <button
+              onClick={toggleVpnTunnel}
+              className={`px-3 py-1 rounded-md text-[11px] font-mono font-bold border cursor-pointer transition ${
+                state.vpnTunnelUp
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+              }`}
+            >
+              Túnel VPN wg0: {state.vpnTunnelUp ? 'UP (CONNECTED)' : 'DOWN (OFFLINE)'}
+            </button>
+          </div>
+
+          {/* Rutas estáticas */}
+          <div className="space-y-2">
+            <div className="text-[10px] font-mono uppercase text-zinc-500">Tabla de Enrutamiento (ip route)</div>
+            {state.staticRoutes.map((rt) => (
+              <div
+                key={rt.id}
+                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#12101c] border border-[#221d33] text-xs font-mono"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-cyan-300 font-bold">{rt.destination}</span>
+                  <span className="text-zinc-500">via {rt.gateway}</span>
+                  <span className="text-purple-300">dev {rt.iface}</span>
+                  <span className="text-zinc-400 text-[11px]">({rt.comment})</span>
+                </div>
+                {rt.destination === '192.168.20.0/24' && (
+                  <button
+                    onClick={() => toggleStaticRoute(rt.id)}
+                    className={`px-2.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition ${
+                      rt.enabled
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                    }`}
+                  >
+                    {rt.enabled ? 'ACTIVA' : 'DESHABILITADA'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Reglas NAT / Port Forwarding */}
+          <div className="space-y-2 pt-2 border-t border-[#1e1a2d]">
+            <div className="text-[10px] font-mono uppercase text-zinc-500">NAT / Port Forwarding (WAN → LAN)</div>
+            {state.natRules.map((nat) => (
+              <div
+                key={nat.id}
+                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#12101c] border border-[#221d33] text-xs font-mono"
+              >
+                <div className="text-zinc-300">
+                  WAN :{nat.externalPort}/{nat.protocol} →{' '}
+                  <span className="text-zinc-500">{nat.comment}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-zinc-500 text-[11px]">IP Interna:</span>
+                  <input
+                    type="text"
+                    value={nat.internalIp}
+                    onChange={(e) => updateNatRuleIp(nat.id, e.target.value)}
+                    className="w-36 bg-[#09090b] border border-[#2d2642] focus:border-purple-500 rounded px-2 py-1 text-cyan-300 outline-none"
+                  />
+                  <span className="text-zinc-500">:{nat.internalPort}</span>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>

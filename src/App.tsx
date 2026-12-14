@@ -3,6 +3,7 @@ import {
   BookOpen,
   CheckCircle2,
   Cpu,
+  Flame,
   Network,
   ServerCog,
   ShieldCheck,
@@ -18,16 +19,18 @@ import { TopologyModule } from './components/TopologyModule';
 import { TerminalModule } from './components/TerminalModule';
 import { AdminConsoleModule } from './components/AdminConsoleModule';
 import { TicketCenterModule } from './components/TicketCenterModule';
+import { ChaosTelemetryModule } from './components/ChaosTelemetryModule';
 import { TICKETS } from './data/tickets';
 import type { ModuleId } from './types/lab';
 
 const NAV_ITEMS: { id: ModuleId; label: string; short: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'tickets', label: `Centro de Tickets (${TICKETS.length})`, short: 'Tickets', icon: Ticket },
-  { id: 'topology', label: 'Topología & VLANs', short: 'Red', icon: Network },
+  { id: 'tickets', label: `Tickets (${TICKETS.length})`, short: 'Tickets', icon: Ticket },
+  { id: 'chaos', label: 'Telemetry & Modo Caos', short: 'Caos', icon: Flame },
+  { id: 'topology', label: 'Topología, VLAN & VPN', short: 'Red', icon: Network },
   { id: 'terminal', label: 'Terminal Híbrida', short: 'Terminal', icon: TerminalIcon },
-  { id: 'admin', label: 'Consola Admin (AD/FW/DNS/RAID)', short: 'Admin', icon: ServerCog },
+  { id: 'admin', label: 'Consola Admin & DevOps', short: 'Admin', icon: ServerCog },
   { id: 'workshops', label: 'Talleres RJ45 & BIOS', short: 'Talleres', icon: Wrench },
-  { id: 'manual', label: 'Manual Técnico TI (10 Bloques)', short: 'Manual', icon: BookOpen },
+  { id: 'manual', label: 'Manual TI (13 Bloques)', short: 'Manual', icon: BookOpen },
 ];
 
 const LabShell: React.FC = () => {
@@ -60,7 +63,7 @@ const LabShell: React.FC = () => {
                   SysForge <span className="text-purple-400">Lab</span>
                 </span>
                 <span className="hidden sm:inline-block text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-600/20 border border-purple-500/40 text-purple-300">
-                  v2.0 L2/L3
+                  v3.0 L3+ DevOps
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 hidden md:block">
@@ -144,6 +147,28 @@ const LabShell: React.FC = () => {
             </div>
           </div>
         )}
+        {/* Banner de Modo Caos Activo */}
+        {state.activeChaos && (
+          <div className="bg-rose-950/40 border-t border-rose-500/40">
+            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Flame className="w-4 h-4 text-rose-400 shrink-0" />
+                <span className="font-mono font-bold text-rose-300 shrink-0">
+                  {state.activeChaos.title}
+                </span>
+                <span className="hidden md:inline text-zinc-300 truncate">
+                  — {state.activeChaos.symptoms.length} fallo(s) inyectado(s)
+                </span>
+              </div>
+              <button
+                onClick={() => setActiveModule('chaos')}
+                className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer transition"
+              >
+                Ir a Telemetry & Validar Caos
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Toast de validación rápida */}
@@ -174,6 +199,7 @@ const LabShell: React.FC = () => {
         {activeModule === 'terminal' && <TerminalModule />}
         {activeModule === 'admin' && <AdminConsoleModule />}
         {activeModule === 'tickets' && <TicketCenterModule onNavigate={setActiveModule} />}
+        {activeModule === 'chaos' && <ChaosTelemetryModule onNavigate={setActiveModule} />}
       </main>
     </div>
   );

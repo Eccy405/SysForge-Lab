@@ -8,6 +8,7 @@ import {
   queryDnsZone,
   requestDhcpLease,
   resolveDns,
+  testHttpHead,
   testTcpConnection,
 } from './networkEngine';
 
@@ -62,11 +63,16 @@ export function executeCommand(
         status: 'info',
         output: [
           '=== SysForge Linux Shell (SRV-CORE / Debian 12) ===',
-          '  ip a                               Muestra interfaces y direcciones IPv4',
-          '  ss -tulnp                          Lista puertos TCP/UDP en escucha',
+          '  ip a | ip route                    Interfaces IPv4 y tabla de enrutamiento',
+          '  ss -tulnp                          Lista puertos TCP/UDP en escucha (servicios + Docker)',
           '  ufw status | allow|deny <port/tcp> | delete <num>  Gestiona Firewall UFW',
+          '  docker ps [-a] | logs|start|restart <cont>         Contenedores Docker en SRV-CORE',
+          '  nginx -t | certbot renew | openssl x509 -noout -dates  Proxy Nginx & SSL/TLS',
+          '  crontab -l | chmod +x <script>     Tareas programadas Cron y permisos de scripts',
+          '  journalctl -u <servicio>           Logs detallados de unidades systemd',
+          '  curl -I <url>                      Inspecciona cabeceras HTTP/HTTPS y errores 502/SSL',
           '  dig <dominio> [A|MX|CNAME|TXT]     Consulta avanzada de registros DNS',
-          '  systemctl status|start|stop|restart <svc>  Controla servicios (dhcp, dns, smbd, cups, postgresql, vpn, nginx, sshd, app-backend)',
+          '  systemctl status|start|stop|restart|reload <svc>   Controla servicios del servidor',
           '  df -h                              Uso de disco por partición',
           '  mdadm --detail /dev/md0            Inspecciona estado del arreglo RAID-1',
           '  ls -lh /var/log | ls /backups      Lista logs o respaldos .tar.gz',
@@ -333,6 +339,17 @@ export function executeCommand(
           }
         }
       }
+      for (const c of state.containers) {
+        if (c.status === 'Up') {
+          if (cmd === 'ss') {
+            rows.push(
+              `tcp    LISTEN  0      128    0.0.0.0:${String(c.port).padEnd(15)} users:(("docker-proxy:${c.name}"))`
+            );
+          } else {
+            rows.push(`  TCP    0.0.0.0:${String(c.port).padEnd(15)} LISTENING       docker:${c.name}`);
+          }
+        }
+      }
       if (state.services.postgres.status === 'stopped') {
         rows.push('\n  [!] Nota: Puerto TCP/5432 (PostgreSQL) NO está en escucha.');
       }
@@ -350,10 +367,18 @@ export function executeCommand(
     };
   }
 
-  // ==================== CURL (WEB / PROXY TEST) ====================
+  // ==================== CURL (WEB / PROXY / NGINX / SSL TEST) ====================
   if (cmd === 'curl') {
-    const rawUrl = args[0] || 'google.com';
+    const isHead = args.some((a) => a === '-I' || a === '-i' || a === '--head');
+    const rawUrl = args.find((a) => !a.startsWith('-')) || 'google.com';
     const domain = rawUrl.replace(/^https?:\/\//, '').split('/')[0];
+    if (isHead || domain.endsWith('.sysforge.local') || domain.startsWith('192.168.10.10')) {
+      const head = testHttpHead(state, hostId, rawUrl);
+      return {
+        status: head.ok ? 'ok' : 'error',
+        output: head.headers.length > 0 ? [...head.headers, '', head.summary].join('\n') : head.summary,
+      };
+    }
     const web = canBrowseWeb(state, hostId, domain);
     return {
       status: web.ok ? 'ok' : 'error',
@@ -584,6 +609,19 @@ export function executeCommand(
   }
 
   // ==================== LINUX COMMANDS ====================
+  if (cmd === 'ip' && args[0] === 'route') {
+    const lines = state.staticRoutes
+      .filter((r) => r.enabled)
+      .map((r) =>
+        r.destination === '0.0.0.0/0'
+          ? `default via ${r.gateway} dev ${r.iface} metric ${r.metric}`
+          : r.gateway === '0.0.0.0'
+          ? `${r.destination} dev ${r.iface} proto kernel scope link metric ${r.metric}`
+          : `${r.destination} via ${r.gateway} dev ${r.iface} metric ${r.metric}  # ${r.comment}`
+      );
+    return { status: 'info', output: lines.join('\n') };
+  }
+
   if (cmd === 'ip' && args[0] === 'a') {
     return {
       status: 'info',
@@ -619,7 +657,7 @@ export function executeCommand(
         ].join('\n'),
       };
     }
-    if (action === 'start' || action === 'restart') {
+    if (action === 'start' || action === 'restart' || action === 'reload') {
       if (svcKey === 'app-backend') {
         try {
           JSON.parse(state.appConfigJson);
@@ -638,11 +676,15 @@ export function executeCommand(
       const next = cloneState(state);
       next.services[svcKey].status = 'running';
       if (svcKey === 'spooler') next.services.spooler.stuckJobs = 0;
-      next.syslogLines.push(`Dec 14 11:45:00 srv-core systemd[1]: Started ${svc.name} (${svc.linuxUnit}).`);
+      if (svcKey === 'vpn') next.vpnTunnelUp = true;
+      if (svcKey === 'nginx') {
+        next.nginxVhosts = next.nginxVhosts.map((v) => ({ ...v, needsReload: false }));
+      }
+      next.syslogLines.push(`Dec 14 14:45:00 srv-core systemd[1]: ${action === 'reload' ? 'Reloaded' : 'Started'} ${svc.name} (${svc.linuxUnit}).`);
       return {
         status: 'ok',
         nextState: next,
-        output: `[OK] Servicio ${svc.linuxUnit} (${svc.name}) -> active (running).`,
+        output: `[OK] Servicio ${svc.linuxUnit} (${svc.name}) -> active (running)${action === 'reload' ? ' (configuración recargada)' : ''}.`,
       };
     }
     if (action === 'stop') {
@@ -799,7 +841,7 @@ export function executeCommand(
 
   if (cmd === 'chmod') {
     if (args.length < 2) {
-      return { status: 'error', output: 'Uso: chmod <modo_octal> <ruta_archivo> (ej. chmod 600 /root/.ssh/id_rsa)' };
+      return { status: 'error', output: 'Uso: chmod <modo_octal|+x> <ruta_archivo> (ej. chmod +x /usr/local/bin/backup.sh)' };
     }
     const [mode, path] = args;
     const permMap: Record<string, string> = {
@@ -807,6 +849,7 @@ export function executeCommand(
       '640': '-rw-r-----',
       '644': '-rw-r--r--',
       '755': '-rwxr-xr-x',
+      '+x': '-rwxr-xr-x',
     };
     const nextPerm = permMap[mode] || '-rw-r-----';
     const next = cloneState(state);
@@ -818,6 +861,19 @@ export function executeCommand(
         output: `Permisos de clave SSH '${path}' actualizados a ${mode} (${nextPerm}).`,
       };
     }
+    const cronMatch = next.cronJobs.find((j) => j.scriptPath === path);
+    if (cronMatch) {
+      cronMatch.permissions = nextPerm;
+      if (nextPerm.includes('x')) {
+        cronMatch.lastExitCode = 0;
+        cronMatch.lastOutput = `OK: Script ${path} ejecutado correctamente tras aplicar ${mode}.`;
+      }
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `Permisos de '${path}' actualizados a ${mode} (${nextPerm}). Prueba de ejecución Cron -> exit 0.`,
+      };
+    }
     const f = next.linuxLogFiles.find((item) => item.path === path);
     if (f) {
       f.permissions = nextPerm;
@@ -826,6 +882,147 @@ export function executeCommand(
       status: 'ok',
       nextState: next,
       output: `Permisos de '${path}' actualizados a modo ${mode} (${nextPerm}).`,
+    };
+  }
+
+  // ==================== DOCKER (MINI-DOCKER EN SRV-CORE) ====================
+  if (cmd === 'docker') {
+    const sub = (args[0] || '').toLowerCase();
+    if (sub === 'ps') {
+      const showAll = args.includes('-a');
+      const list = showAll ? state.containers : state.containers.filter((c) => c.status === 'Up');
+      const lines = [
+        'CONTAINER ID   NAME              IMAGE                            STATUS        PORTS',
+        ...list.map(
+          (c) =>
+            `${c.id.padEnd(14)} ${c.name.padEnd(17)} ${c.image.padEnd(32)} ${c.status.padEnd(13)} 0.0.0.0:${c.port}->${c.port}/tcp`
+        ),
+      ];
+      return { status: 'info', output: lines.join('\n') };
+    }
+    if (sub === 'logs') {
+      const name = args[1] || '';
+      const c = state.containers.find((x) => x.name === name || x.id === name);
+      if (!c) {
+        return { status: 'error', output: `Error: No such container: ${name || '<nombre>'}` };
+      }
+      return { status: c.status === 'Up' ? 'info' : 'warn', output: c.logs.join('\n') };
+    }
+    if (sub === 'start' || sub === 'restart' || sub === 'stop') {
+      const name = args[1] || '';
+      const idx = state.containers.findIndex((x) => x.name === name || x.id === name);
+      if (idx === -1) {
+        return { status: 'error', output: `Error: No such container: ${name || '<nombre>'}` };
+      }
+      const next = cloneState(state);
+      const target = next.containers[idx];
+      if (sub === 'stop') {
+        target.status = 'Exited';
+        target.logs.push(`[2026-12-14 14:55:00] INFO  Container ${target.name} stopped by admin.`);
+        return { status: 'warn', nextState: next, output: `Contenedor ${target.name} detenido (Exited).` };
+      }
+      // Validar dependencias antes de levantar
+      if (target.name === 'worker-facturas' && target.env.DB_PORT !== '5432') {
+        target.status = 'Restarting';
+        target.logs.push(
+          `[2026-12-14 14:55:10] ERROR ECONNREFUSED 127.0.0.1:${target.env.DB_PORT} — DB_PORT debe ser 5432.`
+        );
+        return {
+          status: 'error',
+          nextState: next,
+          output: `Contenedor ${target.name} reiniciado, pero volvió a CrashLoop (Restarting).\nMotivo: DB_PORT=${target.env.DB_PORT} en lugar de 5432. Edita la variable en Consola Admin > Docker.`,
+        };
+      }
+      if (target.name === 'api-inventario' && state.services.postgres.status !== 'running') {
+        target.status = 'Restarting';
+        target.logs.push('[2026-12-14 14:55:12] FATAL Cannot connect to PostgreSQL (127.0.0.1:5432).');
+        return {
+          status: 'error',
+          nextState: next,
+          output: `Contenedor ${target.name} falló al arrancar: PostgreSQL Service está detenido. Levanta PostgreSQL primero.`,
+        };
+      }
+      target.status = 'Up';
+      target.logs.push(`[2026-12-14 14:55:15] INFO  ${target.name} started successfully on port ${target.port}.`);
+      return {
+        status: 'ok',
+        nextState: next,
+        output: `[OK] Contenedor ${target.name} -> Up (0.0.0.0:${target.port}->${target.port}/tcp).`,
+      };
+    }
+    return { status: 'error', output: 'Uso: docker ps [-a] | docker logs <nombre> | docker start|restart|stop <nombre>' };
+  }
+
+  // ==================== NGINX -T / CERTBOT / OPENSSL ====================
+  if (cmd === 'nginx') {
+    const allOk = state.nginxVhosts.every((v) => v.syntaxOk);
+    return {
+      status: allOk ? 'ok' : 'error',
+      output: allOk
+        ? 'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful'
+        : 'nginx: [emerg] configuration file /etc/nginx/nginx.conf test failed',
+    };
+  }
+
+  if (cmd === 'certbot') {
+    const next = cloneState(state);
+    next.nginxVhosts = next.nginxVhosts.map((v) => ({
+      ...v,
+      sslValid: true,
+      sslIssuedAt: '2026-12-14',
+      sslExpiresAt: '2027-06-15',
+      needsReload: true,
+    }));
+    next.syslogLines.push('Dec 14 14:56:00 srv-core certbot[4120]: Renewed SSL certificates for *.sysforge.local (valid until 2027-06-15).');
+    return {
+      status: 'ok',
+      nextState: next,
+      output: [
+        'Processing /etc/letsencrypt/renewal/sysforge.local.conf',
+        'Congratulations, all renewals succeeded:',
+        '  /etc/letsencrypt/live/sysforge.local/fullchain.pem (valid until 2027-06-15)',
+        'Nota: Recarga Nginx con "systemctl reload nginx" para aplicar el nuevo certificado.',
+      ].join('\n'),
+    };
+  }
+
+  if (cmd === 'openssl') {
+    const lines = state.nginxVhosts.map(
+      (v) =>
+        `[${v.serverName}] notBefore=${v.sslIssuedAt} 00:00:00 GMT | notAfter=${v.sslExpiresAt} 23:59:59 GMT (${
+          v.sslValid ? 'VALID' : 'EXPIRED'
+        })`
+    );
+    const anyExpired = state.nginxVhosts.some((v) => !v.sslValid);
+    return { status: anyExpired ? 'error' : 'ok', output: lines.join('\n') };
+  }
+
+  // ==================== CRONTAB -L ====================
+  if (cmd === 'crontab') {
+    const lines = [
+      '# m h dom mon dow  command  (perms / last_exit)',
+      ...state.cronJobs.map(
+        (j) =>
+          `${j.schedule.padEnd(14)} ${j.scriptPath.padEnd(28)} [${j.permissions}] exit=${j.lastExitCode}  # ${j.lastOutput}`
+      ),
+    ];
+    const anyFail = state.cronJobs.some((j) => j.lastExitCode !== 0);
+    return { status: anyFail ? 'warn' : 'ok', output: lines.join('\n') };
+  }
+
+  // ==================== JOURNALCTL -U ====================
+  if (cmd === 'journalctl') {
+    const uIdx = args.findIndex((a) => a === '-u');
+    const unit = uIdx >= 0 ? (args[uIdx + 1] || '').toLowerCase() : '';
+    const filtered = unit
+      ? state.syslogLines.filter((l) => l.toLowerCase().includes(unit.replace('.service', '')))
+      : state.syslogLines;
+    return {
+      status: 'info',
+      output:
+        filtered.length > 0
+          ? filtered.slice(-15).join('\n')
+          : `-- No entries found for unit '${unit}' --`,
     };
   }
 

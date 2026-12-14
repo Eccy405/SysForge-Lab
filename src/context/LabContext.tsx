@@ -2,6 +2,8 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import type {
   AdGroup,
   BiosState,
+  ChaosDifficulty,
+  ChaosStats,
   DnsRecord,
   FirewallRule,
   LabState,
@@ -17,21 +19,33 @@ import { createBaselineState } from '../data/initialState';
 import { TICKETS } from '../data/tickets';
 import { requestDhcpLease } from '../engine/networkEngine';
 import { executeCommand } from '../engine/terminalEngine';
+import { buildChaosScenario, validateChaosScenario } from '../engine/chaosEngine';
 
 const STORAGE_KEY = 'sysforge_lab_progress_v1';
+
+const DEFAULT_CHAOS_STATS: ChaosStats = {
+  totalSolved: 0,
+  currentStreak: 0,
+  bestStreak: 0,
+  bestSlaSeconds: null,
+};
 
 function loadProgress(): ProgressData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { version: 1, completed: {} };
+    if (!raw) return { version: 1, completed: {}, chaosStats: DEFAULT_CHAOS_STATS };
     const parsed = JSON.parse(raw) as ProgressData;
     if (parsed && parsed.completed && typeof parsed.completed === 'object') {
-      return { version: 1, completed: parsed.completed };
+      return {
+        version: 1,
+        completed: parsed.completed,
+        chaosStats: parsed.chaosStats || DEFAULT_CHAOS_STATS,
+      };
     }
   } catch {
     // ignore corrupted storage
   }
-  return { version: 1, completed: {} };
+  return { version: 1, completed: {}, chaosStats: DEFAULT_CHAOS_STATS };
 }
 
 export function getTechnicalRank(completedCount: number): {
@@ -39,11 +53,12 @@ export function getTechnicalRank(completedCount: number): {
   level: string;
   color: string;
 } {
-  if (completedCount >= 22) return { title: 'Arquitecto SysAdmin', level: 'L3 Master', color: 'text-purple-400' };
-  if (completedCount >= 18) return { title: 'Ingeniero Infraestructura L3', level: 'L3 Senior', color: 'text-fuchsia-400' };
-  if (completedCount >= 14) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-cyan-400' };
-  if (completedCount >= 9) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-emerald-400' };
-  if (completedCount >= 4) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
+  if (completedCount >= 32) return { title: 'Principal Infrastructure Architect', level: 'L3+ Principal', color: 'text-purple-400' };
+  if (completedCount >= 26) return { title: 'Ingeniero DevOps', level: 'L3+ DevOps', color: 'text-fuchsia-400' };
+  if (completedCount >= 21) return { title: 'Arquitecto SysAdmin', level: 'L3 Senior', color: 'text-cyan-400' };
+  if (completedCount >= 15) return { title: 'Especialista Nivel 2', level: 'L2 Senior', color: 'text-emerald-400' };
+  if (completedCount >= 8) return { title: 'Especialista Redes & AD', level: 'L2 Junior', color: 'text-teal-400' };
+  if (completedCount >= 3) return { title: 'Técnico Mesa de Ayuda', level: 'L1', color: 'text-amber-400' };
   return { title: 'Aprendiz de Infraestructura', level: 'Trainee', color: 'text-zinc-400' };
 }
 
@@ -76,6 +91,19 @@ interface LabContextValue {
   replaceRaidDisk: (device: string) => void;
   completeRaidResync: () => void;
   restoreBackupFile: (filename: string) => void;
+  // v3.0 Actions
+  updateNginxProxyPass: (vhostId: string, proxyPass: string) => void;
+  renewSslCerts: () => void;
+  reloadNginx: () => void;
+  updateContainerEnv: (containerId: string, key: string, value: string) => void;
+  controlContainer: (containerId: string, action: 'start' | 'restart' | 'stop') => string;
+  toggleStaticRoute: (routeId: string) => void;
+  updateNatRuleIp: (natId: string, internalIp: string) => void;
+  toggleVpnTunnel: () => void;
+  fixCronScriptPermissions: (jobId: string) => void;
+  startChaosMode: (difficulty: ChaosDifficulty) => void;
+  validateActiveChaos: () => { ok: boolean; results: { id: string; label: string; ok: boolean; detail: string }[] };
+  abandonChaosMode: () => void;
   // Tickets & Terminal
   loadTicket: (ticketId: string) => void;
   resetLab: () => void;
@@ -502,6 +530,194 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  // ==================== v3.0 ACTIONS ====================
+  const updateNginxProxyPass = (vhostId: string, proxyPass: string) => {
+    setState((prev) => ({
+      ...prev,
+      nginxVhosts: prev.nginxVhosts.map((v) =>
+        v.id === vhostId ? { ...v, proxyPass } : v
+      ),
+    }));
+  };
+
+  const renewSslCerts = () => {
+    setState((prev) => ({
+      ...prev,
+      nginxVhosts: prev.nginxVhosts.map((v) => ({
+        ...v,
+        sslValid: true,
+        sslIssuedAt: '2026-12-14',
+        sslExpiresAt: '2027-06-15',
+        needsReload: true,
+      })),
+    }));
+  };
+
+  const reloadNginx = () => {
+    setState((prev) => ({
+      ...prev,
+      services: {
+        ...prev.services,
+        nginx: { ...prev.services.nginx, status: 'running' },
+      },
+      nginxVhosts: prev.nginxVhosts.map((v) => ({ ...v, needsReload: false })),
+    }));
+  };
+
+  const updateContainerEnv = (containerId: string, key: string, value: string) => {
+    setState((prev) => ({
+      ...prev,
+      containers: prev.containers.map((c) =>
+        c.id === containerId ? { ...c, env: { ...c.env, [key]: value } } : c
+      ),
+    }));
+  };
+
+  const controlContainer = (containerId: string, action: 'start' | 'restart' | 'stop'): string => {
+    let feedback = '';
+    setState((prev) => {
+      const c = prev.containers.find((x) => x.id === containerId);
+      if (!c) return prev;
+      if (action === 'stop') {
+        feedback = `${c.name} detenido.`;
+        return {
+          ...prev,
+          containers: prev.containers.map((x) => (x.id === containerId ? { ...x, status: 'Exited' } : x)),
+        };
+      }
+      if (c.name === 'worker-facturas' && c.env.DB_PORT !== '5432') {
+        feedback = `CrashLoop: DB_PORT=${c.env.DB_PORT} (debe ser 5432).`;
+        return {
+          ...prev,
+          containers: prev.containers.map((x) =>
+            x.id === containerId
+              ? {
+                  ...x,
+                  status: 'Restarting',
+                  logs: [...x.logs, `[${nowTime()}] ERROR ECONNREFUSED 127.0.0.1:${c.env.DB_PORT}`],
+                }
+              : x
+          ),
+        };
+      }
+      if (c.name === 'api-inventario' && prev.services.postgres.status !== 'running') {
+        feedback = 'Error: PostgreSQL Service está detenido.';
+        return {
+          ...prev,
+          containers: prev.containers.map((x) =>
+            x.id === containerId
+              ? { ...x, status: 'Restarting', logs: [...x.logs, `[${nowTime()}] FATAL PostgreSQL unreachable`] }
+              : x
+          ),
+        };
+      }
+      feedback = `${c.name} iniciado correctamente (Up).`;
+      return {
+        ...prev,
+        containers: prev.containers.map((x) =>
+          x.id === containerId
+            ? { ...x, status: 'Up', logs: [...x.logs, `[${nowTime()}] INFO Container Up on :${x.port}`] }
+            : x
+        ),
+      };
+    });
+    return feedback;
+  };
+
+  const toggleStaticRoute = (routeId: string) => {
+    setState((prev) => ({
+      ...prev,
+      staticRoutes: prev.staticRoutes.map((r) =>
+        r.id === routeId ? { ...r, enabled: !r.enabled } : r
+      ),
+    }));
+  };
+
+  const updateNatRuleIp = (natId: string, internalIp: string) => {
+    setState((prev) => ({
+      ...prev,
+      natRules: prev.natRules.map((n) => (n.id === natId ? { ...n, internalIp } : n)),
+    }));
+  };
+
+  const toggleVpnTunnel = () => {
+    setState((prev) => {
+      const nextUp = !prev.vpnTunnelUp;
+      return {
+        ...prev,
+        vpnTunnelUp: nextUp,
+        services: {
+          ...prev.services,
+          vpn: { ...prev.services.vpn, status: nextUp ? 'running' : 'stopped' },
+        },
+      };
+    });
+  };
+
+  const fixCronScriptPermissions = (jobId: string) => {
+    setState((prev) => ({
+      ...prev,
+      cronJobs: prev.cronJobs.map((j) =>
+        j.id === jobId
+          ? { ...j, permissions: '-rwxr-xr-x', lastExitCode: 0, lastOutput: `OK: ${j.scriptPath} ejecutado (exit 0).` }
+          : j
+      ),
+    }));
+  };
+
+  const startChaosMode = (difficulty: ChaosDifficulty) => {
+    const base = createBaselineState();
+    const { state: nextState, scenario } = buildChaosScenario(base, difficulty);
+    setState(nextState);
+    setTerminalHistory((prev) => [
+      ...prev,
+      {
+        id: `chaos-load-${Date.now()}`,
+        hostId: 'srv-main',
+        prompt: 'SYSFORGE-CHAOS>',
+        command: `chaos-start --level=${difficulty}`,
+        output: `${scenario.title}\nSíntomas reportados:\n${scenario.symptoms.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`,
+        status: 'warn',
+        timestamp: nowTime(),
+      },
+    ]);
+  };
+
+  const validateActiveChaos = () => {
+    const res = validateChaosScenario(state);
+    if (res.ok && state.activeChaos) {
+      const elapsed = Math.max(1, Math.round((Date.now() - state.activeChaos.startedAt) / 1000));
+      const withinSla = !state.activeChaos.slaSeconds || elapsed <= state.activeChaos.slaSeconds;
+      setProgress((prev) => {
+        const cur = prev.chaosStats || DEFAULT_CHAOS_STATS;
+        const nextStreak = withinSla ? cur.currentStreak + 1 : 1;
+        return {
+          ...prev,
+          chaosStats: {
+            totalSolved: cur.totalSolved + 1,
+            currentStreak: nextStreak,
+            bestStreak: Math.max(cur.bestStreak, nextStreak),
+            bestSlaSeconds:
+              cur.bestSlaSeconds === null ? elapsed : Math.min(cur.bestSlaSeconds, elapsed),
+          },
+        };
+      });
+      setState((prev) => ({ ...prev, activeChaos: null }));
+    }
+    return res;
+  };
+
+  const abandonChaosMode = () => {
+    setProgress((prev) => ({
+      ...prev,
+      chaosStats: {
+        ...(prev.chaosStats || DEFAULT_CHAOS_STATS),
+        currentStreak: 0,
+      },
+    }));
+    setState(createBaselineState());
+  };
+
   // ==================== TICKETS & TERMINAL ====================
   const loadTicket = (ticketId: string) => {
     const ticket = TICKETS.find((t) => t.id === ticketId);
@@ -631,6 +847,18 @@ export const LabProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       replaceRaidDisk,
       completeRaidResync,
       restoreBackupFile,
+      updateNginxProxyPass,
+      renewSslCerts,
+      reloadNginx,
+      updateContainerEnv,
+      controlContainer,
+      toggleStaticRoute,
+      updateNatRuleIp,
+      toggleVpnTunnel,
+      fixCronScriptPermissions,
+      startChaosMode,
+      validateActiveChaos,
+      abandonChaosMode,
       loadTicket,
       resetLab,
       completeActiveTicket,

@@ -3,10 +3,13 @@ import {
   canBrowseWeb,
   canReachInternet,
   canReachLanNode,
+  canReachRemoteBranch,
   detectIpConflicts,
   isApipa,
   queryDnsZone,
   resolveDns,
+  testHttpHead,
+  testPublicNat,
   testTcpConnection,
 } from '../engine/networkEngine';
 
@@ -868,6 +871,354 @@ export const TICKETS: TicketDefinition[] = [
         return { ok: false, details: '/etc/app/config.json sigue corrupto. Restaura un respaldo con "tar -xzf /backups/app-config-2026-12-14.tar.gz -C /".' };
       }
       return { ok: false, details: 'Configuración restaurada, pero app-backend.service sigue detenido. Ejecuta "systemctl start app-backend".' };
+    },
+  },
+  // ==================== EXPANSIÓN v3.0: TICKETS 23 AL 32 (L3+ / DEVOPS) ====================
+  {
+    id: 'tk-23',
+    code: 'INC-3001',
+    title: 'La web https://api.sysforge.local devuelve 502 Bad Gateway',
+    priority: 'Crítica',
+    category: 'L3 / Nginx Reverse Proxy',
+    affectedUser: 'Equipo Desarrollo / Operaciones',
+    affectedHost: 'SRV-CORE (Nginx)',
+    symptom:
+      'Al consultar https://api.sysforge.local con el navegador o "curl -I https://api.sysforge.local", Nginx responde 502 Bad Gateway aunque el contenedor api-inventario está activo.',
+    hint: 'Verifica el puerto real del contenedor con "ss -tulnp" o "docker ps" (escucha en 8080). En Consola Admin > Nginx & SSL cambia el proxy_pass de api.sysforge.local de http://127.0.0.1:8081 a http://127.0.0.1:8080 y valida con curl -I.',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.nginxVhosts = s.nginxVhosts.map((v) =>
+        v.serverName === 'api.sysforge.local' ? { ...v, proxyPass: 'http://127.0.0.1:8081' } : v
+      );
+      s.syslogLines.push('Dec 14 15:01:02 srv-core nginx[1620]: *42 connect() failed (111: Connection refused) while connecting to upstream http://127.0.0.1:8081');
+      return s;
+    },
+    validate: (state) => {
+      const res = testHttpHead(state, 'pc-01', 'https://api.sysforge.local');
+      if (res.ok) {
+        return { ok: true, details: 'proxy_pass de api.sysforge.local apuntando a :8080 y respondiendo HTTP/2 200 OK.' };
+      }
+      return { ok: false, details: `api.sysforge.local sigue fallando: ${res.summary}` };
+    },
+  },
+  {
+    id: 'tk-24',
+    code: 'INC-3002',
+    title: 'Navegadores bloquean intranet.sysforge.local por certificado SSL caducado',
+    priority: 'Alta',
+    category: 'L3 / SSL-TLS & Certbot',
+    affectedUser: 'Toda la empresa',
+    affectedHost: 'SRV-CORE (Nginx/SSL)',
+    symptom:
+      'Al entrar a https://intranet.sysforge.local aparece "NET::ERR_CERT_DATE_INVALID / SSL certificate has expired".',
+    hint: 'En SRV-CORE ejecuta "openssl x509 -noout -dates" para ver el vencimiento, renueva con "certbot renew" (o en Consola Admin > Nginx & SSL) y recarga Nginx con "systemctl reload nginx".',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.nginxVhosts = s.nginxVhosts.map((v) =>
+        v.serverName === 'intranet.sysforge.local'
+          ? { ...v, sslValid: false, sslExpiresAt: '2026-12-01', needsReload: true }
+          : v
+      );
+      return s;
+    },
+    validate: (state) => {
+      const res = testHttpHead(state, 'pc-01', 'https://intranet.sysforge.local');
+      if (res.ok) {
+        return { ok: true, details: 'Certificado SSL renovado con Certbot y Nginx recargado (HTTPS 200 OK).' };
+      }
+      return { ok: false, details: res.summary };
+    },
+  },
+  {
+    id: 'tk-25',
+    code: 'INC-3003',
+    title: 'Módulo de facturación en CrashLoop (Docker worker-facturas)',
+    priority: 'Crítica',
+    category: 'L3 / Docker & Variables de Entorno',
+    affectedUser: 'Facturación',
+    affectedHost: 'SRV-CORE (Docker)',
+    symptom:
+      'Las facturas se quedan en cola y nunca se procesan. El contenedor worker-facturas aparece reiniciándose constantemente.',
+    hint: 'Ejecuta "docker ps -a" y "docker logs worker-facturas" en SRV-CORE: intenta conectarse al puerto DB_PORT=5433. Cámbialo a 5432 en Consola Admin > Docker y ejecuta "docker restart worker-facturas".',
+    recommendedModule: 'admin',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.containers = s.containers.map((c) =>
+        c.name === 'worker-facturas'
+          ? {
+              ...c,
+              status: 'Restarting',
+              env: { ...c.env, DB_PORT: '5433' },
+              logs: [
+                '[2026-12-14 15:04:11] ERROR Connection to PostgreSQL failed: ECONNREFUSED 127.0.0.1:5433',
+                '[2026-12-14 15:04:15] FATAL Process exited with code 1 (restarting in 5s...)',
+              ],
+            }
+          : c
+      );
+      return s;
+    },
+    validate: (state) => {
+      const c = state.containers.find((x) => x.name === 'worker-facturas');
+      if (c && c.status === 'Up' && c.env.DB_PORT === '5432') {
+        return { ok: true, details: 'Variable DB_PORT=5432 corregida y contenedor worker-facturas en estado Up.' };
+      }
+      return { ok: false, details: `worker-facturas sigue en estado ${c?.status} (DB_PORT=${c?.env.DB_PORT}).` };
+    },
+  },
+  {
+    id: 'tk-26',
+    code: 'INC-3004',
+    title: 'Panel portainer-ui (:9000) no abre desde ninguna PC (Doble Causa)',
+    priority: 'Alta',
+    category: 'L3 / Docker + Firewall UFW',
+    affectedUser: 'Equipo DevOps / TI',
+    affectedHost: 'SRV-CORE (Docker + UFW)',
+    symptom:
+      'El panel de administración Docker en 192.168.10.10:9000 no responde desde ninguna estación de trabajo.',
+    hint: 'Doble causa raíz: 1) Levanta el contenedor con "docker start portainer-ui" y 2) Abre el puerto 9000/tcp en el firewall con "ufw allow 9000/tcp".',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.containers = s.containers.map((c) =>
+        c.name === 'portainer-ui' ? { ...c, status: 'Exited' } : c
+      );
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'srv-main' && r.port === 9000 ? { ...r, action: 'DENY' } : r
+      );
+      return s;
+    },
+    validate: (state) => {
+      const tcp = testTcpConnection(state, 'pc-01', '192.168.10.10', 9000);
+      if (tcp.open) {
+        return { ok: true, details: 'Contenedor portainer-ui iniciado y puerto 9000/tcp permitido en UFW.' };
+      }
+      return { ok: false, details: tcp.message };
+    },
+  },
+  {
+    id: 'tk-27',
+    code: 'INC-3005',
+    title: 'Nadie puede hacer ping al servidor de Sucursal Norte (192.168.20.10)',
+    priority: 'Alta',
+    category: 'L3 / Enrutamiento Estático',
+    affectedUser: 'Toda la oficina',
+    affectedHost: 'GW-CORP-01 (Router)',
+    symptom:
+      'El túnel VPN figura activo, pero al hacer ping o tracert a 192.168.20.10 (Sucursal Norte) el tráfico muere en el router local 192.168.10.1.',
+    hint: 'Ejecuta "ip route" en SRV-CORE o revisa Topología & VLANs > Tabla de Enrutamiento: falta habilitar la ruta estática hacia 192.168.20.0/24 vía wg0.',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'pc-01';
+      s.staticRoutes = s.staticRoutes.map((r) =>
+        r.destination === '192.168.20.0/24' ? { ...r, enabled: false } : r
+      );
+      return s;
+    },
+    validate: (state) => {
+      const res = canReachRemoteBranch(state, 'pc-01');
+      if (res.reachable) {
+        return { ok: true, details: 'Ruta estática 192.168.20.0/24 vía wg0 activa y Sucursal Norte respondiendo.' };
+      }
+      return { ok: false, details: res.reason };
+    },
+  },
+  {
+    id: 'tk-28',
+    code: 'INC-3006',
+    title: 'Túnel VPN Site-to-Site con Sucursal Norte caído tras mantenimiento',
+    priority: 'Crítica',
+    category: 'L3 / VPN WireGuard + Firewall',
+    affectedUser: 'Sede Central & Sucursal Norte',
+    affectedHost: 'SRV-CORE (wg0 / UFW)',
+    symptom:
+      'Tras una ventana de mantenimiento nocturno se perdió el enlace con 192.168.20.10. La ruta estática existe, pero el túnel wg0 no logra completar el handshake.',
+    hint: 'Revisa el puerto 51820/udp en "ufw status" (ábrelo con "ufw allow 51820/udp") y levanta el servicio VPN con "systemctl start vpn" o en Topología > VPN Site-to-Site.',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.vpnTunnelUp = false;
+      s.services.vpn.status = 'stopped';
+      s.firewallRules = s.firewallRules.map((r) =>
+        r.hostId === 'srv-main' && r.port === 51820 ? { ...r, action: 'DENY' } : r
+      );
+      return s;
+    },
+    validate: (state) => {
+      const res = canReachRemoteBranch(state, 'pc-01');
+      if (res.reachable) {
+        return { ok: true, details: 'Puerto 51820/udp abierto, túnel WireGuard wg0 activo y ping a 192.168.20.10 exitoso.' };
+      }
+      return { ok: false, details: res.reason };
+    },
+  },
+  {
+    id: 'tk-29',
+    code: 'INC-3007',
+    title: 'Respaldo automático nocturno lleva 3 días fallando (Cron sin permisos)',
+    priority: 'Alta',
+    category: 'L3 / Cron & Permisos Linux',
+    affectedUser: 'Operaciones TI',
+    affectedHost: 'SRV-CORE (Cron)',
+    symptom:
+      'No se han generado respaldos nuevos desde hace 3 noches. El cron corre a medianoche pero falla silenciosamente.',
+    hint: 'Ejecuta "crontab -l" en SRV-CORE (o revisa Consola Admin > Cron & Scripts): /usr/local/bin/backup.sh tiene permisos 644 (exit 126 Permission denied). Aplica "chmod +x /usr/local/bin/backup.sh".',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      s.cronJobs = s.cronJobs.map((j) =>
+        j.scriptPath === '/usr/local/bin/backup.sh'
+          ? {
+              ...j,
+              permissions: '-rw-r--r--',
+              lastExitCode: 126,
+              lastOutput: '/bin/sh: 1: /usr/local/bin/backup.sh: Permission denied',
+            }
+          : j
+      );
+      return s;
+    },
+    validate: (state) => {
+      const job = state.cronJobs.find((j) => j.scriptPath === '/usr/local/bin/backup.sh');
+      if (job && job.permissions.includes('x') && job.lastExitCode === 0) {
+        return { ok: true, details: 'Permisos de ejecución (+x) restaurados en /usr/local/bin/backup.sh (exit 0).' };
+      }
+      return { ok: false, details: 'El script /usr/local/bin/backup.sh sigue sin permisos de ejecución (+x).' };
+    },
+  },
+  {
+    id: 'tk-30',
+    code: 'INC-3008',
+    title: 'Clientes externos no alcanzan el portal web público (NAT / Port Forwarding)',
+    priority: 'Crítica',
+    category: 'L3 / Router NAT',
+    affectedUser: 'Clientes Externos',
+    affectedHost: 'GW-CORP-01 (NAT)',
+    symptom:
+      'Desde la LAN el portal HTTPS en 192.168.10.10:443 abre perfectamente, pero desde Internet los clientes reciben timeout al conectar al puerto 443 público.',
+    hint: 'Ve a Topología & VLANs > Reglas NAT (Port Forwarding): la regla del puerto externo 443 apunta a la IP antigua 192.168.10.50. Cámbiala a 192.168.10.10.',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.natRules = s.natRules.map((n) =>
+        n.externalPort === 443 ? { ...n, internalIp: '192.168.10.50' } : n
+      );
+      return s;
+    },
+    validate: (state) => {
+      const res = testPublicNat(state);
+      if (res.ok) {
+        return { ok: true, details: res.reason };
+      }
+      return { ok: false, details: res.reason };
+    },
+  },
+  {
+    id: 'tk-31',
+    code: 'INC-3009',
+    title: 'Incidente Multi-Capa: intranet.sysforge.local no abre en PC-04',
+    priority: 'Crítica',
+    category: 'L3+ / Multi-Capa (DNS + Proxy + Nginx)',
+    affectedUser: 'Carlos Silva (csilva)',
+    affectedHost: 'PC-04 & SRV-CORE',
+    symptom:
+      'Carlos no logra abrir https://intranet.sysforge.local desde PC-04. Reporta múltiples errores tras cambios recientes en su equipo y en el servidor web.',
+    hint: 'Tres causas simultáneas: 1) Desactiva el Proxy Manual en PC-04, 2) Corrige el DNS de PC-04 a 192.168.10.10, 3) Inicia el servicio Nginx en SRV-CORE (systemctl start nginx).',
+    recommendedModule: 'topology',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.selectedNodeId = 'pc-04';
+      s.terminalHostId = 'pc-04';
+      s.nodes['pc-04'].nic.mode = 'static';
+      s.nodes['pc-04'].nic.dns = '192.168.10.88';
+      s.nodes['pc-04'].nic.proxyEnabled = true;
+      s.nodes['pc-04'].nic.proxyAddress = '127.0.0.1:8888';
+      s.services.nginx.status = 'stopped';
+      return s;
+    },
+    validate: (state) => {
+      const res = testHttpHead(state, 'pc-04', 'https://intranet.sysforge.local');
+      if (res.ok) {
+        return { ok: true, details: 'Las 3 capas corregidas (Proxy, DNS y Nginx); PC-04 accede a intranet.sysforge.local (200 OK).' };
+      }
+      return { ok: false, details: `PC-04 aún falla al abrir intranet.sysforge.local: ${res.summary}` };
+    },
+  },
+  {
+    id: 'tk-32',
+    code: 'INC-3010',
+    title: 'SIMULACRO FINAL — Crisis de Producción tras apagón eléctrico',
+    priority: 'Crítica',
+    category: 'L3+ / Crisis Total Multi-Sistema',
+    affectedUser: 'Toda la compañía',
+    affectedHost: 'SRV-CORE (Disco + BD + Docker + RAID)',
+    symptom:
+      'Tras un corte eléctrico inesperado, el sistema de inventario está completamente caído: /var está al 100%, PostgreSQL y api-inventario están caídos y el espejo RAID-1 /dev/md0 reporta degradación.',
+    hint: 'Orden lógico de recuperación en SRV-CORE: 1) Libera /var con "rm /var/log/app-rotated.log", 2) Inicia PostgreSQL ("systemctl start postgresql"), 3) Inicia el contenedor ("docker start api-inventario"), 4) Reemplaza /dev/sdb y completa Resync en Consola Admin > RAID & Backups.',
+    recommendedModule: 'terminal',
+    setup: (base) => {
+      const s = cloneState(base);
+      s.terminalHostId = 'srv-main';
+      // 1. /var 100%
+      s.linuxPartitions = s.linuxPartitions.map((p) => (p.mount === '/var' ? { ...p, usedGb: 40 } : p));
+      s.linuxLogFiles.push({
+        path: '/var/log/app-rotated.log',
+        sizeGb: 28.0,
+        permissions: '-rw-r--r--',
+        owner: 'root:root',
+        removable: true,
+      });
+      // 2. PostgreSQL down
+      s.services.postgres.status = 'stopped';
+      // 3. Docker api-inventario down
+      s.containers = s.containers.map((c) =>
+        c.name === 'api-inventario' ? { ...c, status: 'Exited' } : c
+      );
+      // 4. RAID degraded
+      s.raid = {
+        device: '/dev/md0',
+        level: 'RAID-1',
+        state: 'degraded',
+        resyncPercent: 0,
+        disks: [
+          { device: '/dev/sda', model: 'Enterprise NVMe 1TB (Slot 0)', sizeGb: 1000, status: 'active' },
+          { device: '/dev/sdb', model: 'Enterprise NVMe 1TB (Slot 1)', sizeGb: 1000, status: 'faulty' },
+        ],
+      };
+      s.syslogLines.push(
+        'Dec 14 15:30:00 srv-core kernel: CRITICAL POWER LOSS RECOVERY — /var 100%, md0 degraded, postgres & api-inventario down.'
+      );
+      return s;
+    },
+    validate: (state) => {
+      const varPart = state.linuxPartitions.find((p) => p.mount === '/var');
+      const varOk = varPart ? varPart.usedGb / varPart.sizeGb < 0.8 : false;
+      const pgOk = state.services.postgres.status === 'running';
+      const apiC = state.containers.find((c) => c.name === 'api-inventario');
+      const dockerOk = apiC?.status === 'Up';
+      const raidOk = state.raid.state === 'clean' && state.raid.disks.every((d) => d.status === 'active');
+
+      if (varOk && pgOk && dockerOk && raidOk) {
+        return {
+          ok: true,
+          details: '¡Crisis de producción recuperada! /var liberado, PostgreSQL activo, api-inventario Up y RAID-1 /dev/md0 clean.',
+        };
+      }
+      const pending: string[] = [];
+      if (!varOk) pending.push('Liberar /var (<80%)');
+      if (!pgOk) pending.push('Iniciar PostgreSQL');
+      if (!dockerOk) pending.push('Iniciar contenedor api-inventario');
+      if (!raidOk) pending.push('Reemplazar /dev/sdb y completar Resync en /dev/md0');
+      return { ok: false, details: `Pendiente en Crisis de Producción: ${pending.join(' • ')}.` };
     },
   },
 ];

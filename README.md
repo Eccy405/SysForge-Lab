@@ -6,19 +6,16 @@ SysForge Lab es una estación de ingeniería interactiva diseñada para formar t
 
 ---
 
-## Módulos Incluidos (v2.0 — Nivel 1, Nivel 2 y Nivel 3)
+## Módulos Incluidos (v3.0 — Nivel 1, Nivel 2, Nivel 3+ DevOps & Modo Caos)
 
-1. **Manual Técnico TI Completo (10 Bloques + Exportación `.md`)**
-   - Hardware, POST, códigos de pitidos, BIOS/UEFI, MBR/GPT, Secure Boot y BSOD.
-   - Cableado estructurado UTP Cat5e/Cat6, normas T568A/T568B, PoE y switches.
-   - Redes TCP/IP (IPv4, CIDR, Gateway, DNS, DHCP, NAT, puertos y VLANs).
-   - Administración Windows, Active Directory, GPOs, permisos NTFS vs. SMB y Visor de Eventos.
-   - Fundamentos de Linux (`chmod`, `systemd`, `/var/log`, procesos y almacenamiento).
-   - Periféricos, impresión en red, proxies, VPN y rendimiento.
-   - Metodología profesional de troubleshooting (Modelo OSI L1→L7) y exportación a Markdown.
-   - **Bloque 8 — Diccionario Completo de Comandos (Windows, AD y Linux):** 36 fichas estructuradas (sintaxis, propósito, funcionamiento interno, parámetros clave y lectura de salida) con buscador rápido por nombre o síntoma y exportación completa a `.md`.
-   - **Bloque 9 — Firewalls, VLANs y Segmentación de Red:** UFW, Windows Firewall, políticas `ALLOW`/`DENY`, IEEE 802.1Q, Access vs. Trunk y aislamiento de subredes.
-   - **Bloque 10 — DNS Avanzado, SSH/RDP, RAID y Backups 3-2-1:** Registros `A`, `CNAME`, `MX`, `TXT`, diagnóstico SSH/RDP, RAID 0/1/5/10 y recuperación de respaldos.
+1. **Manual Técnico TI Completo (13 Bloques + Exportación `.md`)**
+   - Bloques 1–7: Hardware/BIOS, Cableado UTP, Redes TCP/IP, Windows/AD, Linux, Impresión/Proxy y Troubleshooting OSI.
+   - **Bloque 8 — Diccionario Completo de Comandos (Windows, AD, Linux y DevOps):** 47 fichas estructuradas con buscador rápido por nombre o síntoma.
+   - **Bloque 9 — Firewalls, VLANs y Segmentación de Red (802.1Q).**
+   - **Bloque 10 — DNS Avanzado, SSH/RDP, RAID y Backups 3-2-1.**
+   - **Bloque 11 — Reverse Proxy (Nginx), Certificados SSL/TLS y Errores HTTP (`502`, `504`, `403`, `certbot`).**
+   - **Bloque 12 — Contenedores (Docker) y Automatización (Cron / Scripts).**
+   - **Bloque 13 — Enrutamiento Estático (`ip route`), NAT, VPN Site-to-Site y Monitoreo (SLA).**
 
 2. **Talleres Interactivos de Capa Física y Arranque**
    - **Simulador de Ponchado RJ45:** ordenamiento visual de los 8 hilos (`T568A`, `T568B` y `Cable Cruzado`), crimpado y tester virtual de continuidad pin a pin (1–8).
@@ -41,10 +38,11 @@ SysForge Lab es una estación de ingeniería interactiva diseñada para formar t
    - **Gestor de RAID & Backups:** arreglo `/dev/md0` (RAID-1), reemplazo de disco, resync y respaldos `/backups/*.tar.gz`.
    - **Visor de Eventos y Administrador de Tareas:** Event IDs reales, finalización de procesos fugados y monitoreo de particiones Linux.
 
-6. **Centro de Tickets Realistas (22 Escenarios Progresivos — L1, L2 y L3)**
-   - **Tickets 01–14 (Nivel 1 / Fundamentos):** Capa Física RJ45, BIOS/UEFI, Subred, DNS, IP Duplicada, DHCP/APIPA, Gateway, AD Lockout, Permisos SMB, Print Spooler, Proxy, Fuga CPU/RAM, Disco Linux `/var` al 100% y PostgreSQL detenido.
-   - **Tickets 15–22 (Nivel 2 y Nivel 3):** Firewall UFW (`443/tcp`), Switch VLAN 30 aislada, Registro DNS `A` (`intranet.sysforge.local`), Registro DNS `MX` de correo, SSH + Firewall + `chmod 600`, Escritorio Remoto RDP (`3389/tcp`), RAID-1 `/dev/md0` degradado y recuperación de `/etc/app/config.json` desde `/backups`.
-   - Validación determinista en vivo, rangos técnicos hasta **Especialista Nivel 2** y **Arquitecto SysAdmin**, tiempos de resolución en `localStorage` y exportación/importación de progreso en JSON.
+6. **Centro de Tickets Realistas (32 Escenarios Progresivos — L1 a L3+ DevOps) + Telemetry Watch & Modo Caos Infinito**
+   - **Tickets 01–14 (Nivel 1):** Capa Física RJ45, BIOS/UEFI, Subred, DNS, IP Duplicada, DHCP/APIPA, Gateway, AD Lockout, Permisos SMB, Print Spooler, Proxy, Fuga CPU/RAM, Disco Linux `/var` al 100% y PostgreSQL.
+   - **Tickets 15–22 (Nivel 2 y Nivel 3):** Firewall UFW, Switch VLAN 30, DNS `A` y `MX`, SSH + `chmod 600`, RDP 3389, RAID-1 `/dev/md0` degradado y recuperación de `/etc/app/config.json` desde `/backups`.
+   - **Tickets 23–32 (Nivel 3+ DevOps & Crisis):** Nginx 502 Bad Gateway, SSL Expirado + `certbot renew`, Docker CrashLoop (`worker-facturas`), Docker + UFW doble causa (`portainer-ui`), Ruta estática a Sucursal Norte (`192.168.20.10`), VPN Site-to-Site `wg0`, Cron `exit 126`, NAT Port Forwarding, Incidente Multi-Capa y Simulacro Final Crisis de Producción.
+   - **Telemetry Watch & Modo Caos Infinito:** Panel SLA en vivo + generador infinito de incidentes aleatorios (**Normal**, **Difícil**, **Crisis Total con reloj SLA de 8 min**) con racha y mejor tiempo en `localStorage`, además de rangos hasta **Ingeniero DevOps** y **Principal Infrastructure Architect**.
 
 ---
 

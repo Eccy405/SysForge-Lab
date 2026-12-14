@@ -3,7 +3,9 @@ import {
   Activity,
   AlertCircle,
   Archive,
+  Box,
   CheckCircle2,
+  Clock,
   Database,
   Flame,
   Globe,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useLab } from '../context/LabContext';
 import type { AdGroup, DnsRecordType, NodeId } from '../types/lab';
+import { CronConsole, DockerConsole, NginxSslConsole } from './DevOpsConsoles';
 
 const ALL_GROUPS: AdGroup[] = ['Contabilidad', 'Ventas', 'TI_Admins', 'Impresion_Red'];
 
@@ -47,7 +50,7 @@ export const AdminConsoleModule: React.FC = () => {
     restoreBackupFile,
   } = useLab();
 
-  const [tab, setTab] = useState<'ad' | 'services' | 'firewall' | 'dns' | 'raid' | 'events' | 'tasks'>('ad');
+  const [tab, setTab] = useState<'ad' | 'services' | 'firewall' | 'dns' | 'raid' | 'nginx' | 'docker' | 'cron' | 'events' | 'tasks'>('ad');
   const [taskHost, setTaskHost] = useState<NodeId>('pc-02');
   const [eventFilter, setEventFilter] = useState<string>('ALL');
 
@@ -90,8 +93,11 @@ export const AdminConsoleModule: React.FC = () => {
           { id: 'services', label: 'Servicios', icon: ServerCog },
           { id: 'firewall', label: 'Firewall (UFW)', icon: Flame },
           { id: 'dns', label: 'Zona DNS', icon: Globe },
+          { id: 'nginx', label: 'Nginx & SSL', icon: Lock },
+          { id: 'docker', label: 'Docker', icon: Box },
+          { id: 'cron', label: 'Cron & Scripts', icon: Clock },
           { id: 'raid', label: 'RAID & Backups', icon: Database },
-          { id: 'events', label: 'Visor de Eventos', icon: ScrollText },
+          { id: 'events', label: 'Eventos', icon: ScrollText },
           { id: 'tasks', label: 'Tareas & Discos', icon: Activity },
         ].map((item) => {
           const Icon = item.icon;
@@ -712,6 +718,11 @@ export const AdminConsoleModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* ==================== NGINX/SSL, DOCKER, CRON (v3.0) ==================== */}
+      {tab === 'nginx' && <NginxSslConsole />}
+      {tab === 'docker' && <DockerConsole />}
+      {tab === 'cron' && <CronConsole />}
 
       {/* ==================== 6. VISOR DE EVENTOS ==================== */}
       {tab === 'events' && (

@@ -30,7 +30,7 @@ function downloadMarkdown(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
-const SYMPTOM_CHIPS = ['DNS', 'disco', 'puerto', 'bloqueado', 'DHCP', 'proxy', 'firewall', 'raid', 'ssh', 'backup'];
+const SYMPTOM_CHIPS = ['DNS', 'disco', 'puerto', 'firewall', 'docker', 'ssl', '502', 'vpn', 'cron', 'raid'];
 
 export const ManualModule: React.FC = () => {
   const [activeId, setActiveId] = useState<string>(MANUAL_CHAPTERS[0].id);
@@ -106,7 +106,7 @@ export const ManualModule: React.FC = () => {
               downloadMarkdown('SysForge-Lab-Manual-Completo.md', fullManualToMarkdown())
             }
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 text-xs font-medium transition cursor-pointer"
-            title="Descargar los 10 bloques completos (incluyendo Diccionario, Firewalls/VLANs y DNS/RAID/Backups) en Markdown"
+            title="Descargar los 13 bloques completos (incluyendo Diccionario de 47 comandos, Nginx/SSL, Docker/Cron y Routing/VPN) en Markdown"
           >
             <Download className="w-3.5 h-3.5" />
             Todo (.md)

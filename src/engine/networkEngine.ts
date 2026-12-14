@@ -434,7 +434,7 @@ export function testTcpConnection(
   }
 
   // 1. Verificar Firewall primero (si bloquea -> timeout / FILTERED incluso si el servicio está arriba)
-  if ([22, 80, 443, 3389, 5432, 8080, 445].includes(port)) {
+  if ([22, 80, 443, 3389, 5432, 8080, 445, 9000].includes(port)) {
     const fw = checkFirewallPort(state, targetNode.id, port, 'TCP');
     if (!fw.allowed) {
       return {
@@ -447,8 +447,18 @@ export function testTcpConnection(
     }
   }
 
-  // 2. Verificar si el servicio correspondiente está corriendo
+  // 2. Verificar si el servicio o contenedor Docker correspondiente está corriendo
   if (targetNode.id === 'srv-main') {
+    const container = state.containers.find((c) => c.port === port && c.status === 'Up');
+    if (container) {
+      return {
+        open: true,
+        status: 'OPEN',
+        targetIp,
+        port,
+        message: `Conexión TCP exitosa a ${targetIp}:${port} (Contenedor Docker ${container.name} activo y permitido por Firewall).`,
+      };
+    }
     const svc = Object.values(state.services).find((s) => s.port === port);
     if (svc && svc.status === 'running') {
       return {
@@ -506,6 +516,149 @@ export function testTcpConnection(
   };
 }
 
+export function canReachRemoteBranch(state: LabState, fromId: NodeId): ReachabilityResult {
+  const gwCheck = fromId === 'router-gw'
+    ? { reachable: true, reason: 'Local Router' }
+    : canReachLanNode(state, fromId, 'router-gw');
+  if (!gwCheck.reachable) {
+    return { reachable: false, reason: `No se alcanza el router local: ${gwCheck.reason}` };
+  }
+
+  const route = state.staticRoutes.find(
+    (r) => r.enabled && r.destination.trim() === '192.168.20.0/24' && r.iface === 'wg0'
+  );
+  if (!route) {
+    return {
+      reachable: false,
+      reason: 'Destination Net Unreachable en 192.168.10.1: falta ruta estática hacia 192.168.20.0/24 vía wg0.',
+      hops: ['192.168.10.1'],
+    };
+  }
+
+  const vpnFw = checkFirewallPort(state, 'srv-main', 51820, 'UDP');
+  if (!vpnFw.allowed) {
+    return {
+      reachable: false,
+      reason: 'Túnel VPN wg0 sin handshake: puerto 51820/udp bloqueado en Firewall UFW.',
+      hops: ['192.168.10.1'],
+    };
+  }
+
+  if (!state.vpnTunnelUp || state.services.vpn.status !== 'running') {
+    return {
+      reachable: false,
+      reason: 'Tiempo de espera agotado: el túnel VPN Site-to-Site (wg0) con Sucursal Norte está caído.',
+      hops: ['192.168.10.1'],
+    };
+  }
+
+  return {
+    reachable: true,
+    reason: 'OK',
+    latencyMs: 28,
+    targetIp: '192.168.20.10',
+    hops: ['192.168.10.1', '10.8.0.2 (wg0)', '192.168.20.10'],
+  };
+}
+
+export function testHttpHead(
+  state: LabState,
+  fromId: NodeId,
+  rawUrl: string
+): { ok: boolean; statusCode: number; summary: string; headers: string[] } {
+  const clean = rawUrl.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  const hostOnly = clean.split(':')[0];
+  const node = state.nodes[fromId];
+
+  if (!node.nic.cableConnected) {
+    return { ok: false, statusCode: 0, summary: 'curl: (6) Cable de red desconectado', headers: [] };
+  }
+  if (node.nic.proxyEnabled) {
+    return {
+      ok: false,
+      statusCode: 0,
+      summary: `curl: (7) Failed to connect to proxy ${node.nic.proxyAddress} (ERR_PROXY_CONNECTION_FAILED)`,
+      headers: [],
+    };
+  }
+
+  // Verificar DNS si es dominio
+  let resolvedIp = hostOnly;
+  if (!isValidIpv4(hostOnly)) {
+    const dns = resolveDns(state, fromId, hostOnly);
+    if (!dns.resolved || !dns.ip) {
+      return { ok: false, statusCode: 0, summary: `curl: (6) Could not resolve host: ${hostOnly} (${dns.error})`, headers: [] };
+    }
+    resolvedIp = dns.ip;
+  }
+
+  const tcp = testTcpConnection(state, fromId, resolvedIp, 443);
+  if (!tcp.open) {
+    return { ok: false, statusCode: 0, summary: `curl: (7) ${tcp.message}`, headers: [] };
+  }
+
+  const vhost = state.nginxVhosts.find((v) => v.serverName === hostOnly) || state.nginxVhosts[0];
+  if (vhost) {
+    if (!vhost.sslValid || vhost.needsReload) {
+      return {
+        ok: false,
+        statusCode: 495,
+        summary: `curl: (60) SSL certificate problem: certificate has expired (${vhost.serverName}, venció ${vhost.sslExpiresAt})${
+          vhost.sslValid && vhost.needsReload ? ' — Ejecuta systemctl reload nginx para aplicar el nuevo certificado.' : ''
+        }`,
+        headers: [],
+      };
+    }
+
+    const portMatch = vhost.proxyPass.match(/:(\d+)/);
+    const upstreamPort = portMatch ? Number(portMatch[1]) : 8080;
+    const apiContainer = state.containers.find((c) => c.name === 'api-inventario');
+    if (upstreamPort !== vhost.expectedUpstreamPort || (apiContainer && apiContainer.status !== 'Up')) {
+      return {
+        ok: false,
+        statusCode: 502,
+        summary: `HTTP/1.1 502 Bad Gateway (Nginx proxy_pass=${vhost.proxyPass} no recibe respuesta del upstream en puerto ${upstreamPort})`,
+        headers: [
+          'HTTP/1.1 502 Bad Gateway',
+          'Server: nginx/1.24.0 (Debian)',
+          `X-Upstream-Target: ${vhost.proxyPass}`,
+          'Content-Type: text/html',
+        ],
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    statusCode: 200,
+    summary: `HTTP/2 200 OK (${hostOnly} -> ${resolvedIp}:443)`,
+    headers: [
+      'HTTP/2 200 OK',
+      'Server: nginx/1.24.0 (Debian)',
+      `Strict-Transport-Security: max-age=31536000`,
+      `X-SSL-Cert: Valid until ${vhost?.sslExpiresAt || '2027-06-15'}`,
+    ],
+  };
+}
+
+export function testPublicNat(state: LabState): { ok: boolean; reason: string } {
+  const nat = state.natRules.find((n) => n.enabled && n.externalPort === 443 && n.protocol === 'TCP');
+  if (!nat) {
+    return { ok: false, reason: 'No existe una regla NAT activa para el puerto externo 443/TCP en el Router.' };
+  }
+  if (nat.internalIp !== '192.168.10.10' || nat.internalPort !== 443) {
+    return {
+      ok: false,
+      reason: `La regla NAT 443/TCP apunta a ${nat.internalIp}:${nat.internalPort}, donde no hay servidor web (debe apuntar a 192.168.10.10:443).`,
+    };
+  }
+  const tcp = testTcpConnection(state, 'router-gw', '192.168.10.10', 443);
+  if (!tcp.open) {
+    return { ok: false, reason: tcp.message };
+  }
+  return { ok: true, reason: 'NAT 443/TCP -> 192.168.10.10:443 operativo desde Internet.' };
+}
+
 export function pingTarget(state: LabState, fromId: NodeId, target: string): ReachabilityResult {
   const clean = target.trim().toLowerCase();
   if (!clean) return { reachable: false, reason: 'Debe especificar una IP o nombre de host.' };
@@ -524,6 +677,11 @@ export function pingTarget(state: LabState, fromId: NodeId, target: string): Rea
 
   if (targetIp === '127.0.0.1') {
     return { reachable: true, reason: 'OK', latencyMs: 1, targetIp: '127.0.0.1', hops: ['127.0.0.1'] };
+  }
+
+  // Sucursal Norte (192.168.20.x vía VPN Site-to-Site)
+  if (targetIp.startsWith('192.168.20.')) {
+    return canReachRemoteBranch(state, fromId);
   }
 
   const lanNode = findNodeByIp(state, targetIp);

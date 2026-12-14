@@ -34,19 +34,21 @@ const WINDOWS_QUICK_CMDS = [
 ];
 
 const LINUX_QUICK_CMDS = [
-  'ip a',
+  'ip route',
   'ss -tulnp',
   'ufw status',
-  'ufw allow 443/tcp',
-  'dig sysforge.local MX',
+  'docker ps -a',
+  'docker logs worker-facturas',
+  'nginx -t',
+  'openssl x509 -noout -dates',
+  'certbot renew',
+  'systemctl reload nginx',
+  'crontab -l',
+  'chmod +x /usr/local/bin/backup.sh',
+  'curl -I https://api.sysforge.local',
+  'journalctl -u nginx',
   'mdadm --detail /dev/md0',
   'df -h',
-  'ls /backups',
-  'cat /etc/app/config.json',
-  'tar -xzf /backups/app-config-2026-12-14.tar.gz -C /',
-  'systemctl start app-backend',
-  'systemctl start sshd',
-  'chmod 600 /root/.ssh/id_rsa',
 ];
 
 export const TerminalModule: React.FC = () => {

@@ -357,6 +357,103 @@ systemctl start app-backend                         -> Levanta nuevamente el ser
       'Ante corrupción de configuración, restaurar el último .tar.gz válido desde /backups y reiniciar el servicio.',
     ],
   },
+  {
+    id: 'bloque-11-nginx-ssl',
+    number: 11,
+    title: 'Reverse Proxy (Nginx), Certificados SSL/TLS y Errores HTTP',
+    subtitle: 'Proxy inverso (proxy_pass), códigos 502/504/403, cadena de certificados SSL/TLS, expiración y renovación con Certbot.',
+    level: 'Nivel 2',
+    estimatedMin: 20,
+    sections: [
+      {
+        heading: '11.1 Arquitectura de Proxy Inverso (Nginx) y Códigos HTTP Reales',
+        body: 'Un Reverse Proxy recibe peticiones HTTPS en el puerto 443 y las reenvía internamente mediante "proxy_pass" hacia servicios o contenedores upstream (ej. http://127.0.0.1:8080). Si el puerto configurado en proxy_pass es incorrecto o el backend está caído, Nginx devuelve "502 Bad Gateway". Si el backend acepta la conexión pero tarda demasiado, devuelve "504 Gateway Timeout". Si los permisos de archivos o reglas de acceso bloquean el recurso, devuelve "403 Forbidden".',
+        example: {
+          title: 'Verificación de sintaxis Nginx, cabeceras HTTP y SSL',
+          code: `nginx -t                                   -> Valida la sintaxis de /etc/nginx/nginx.conf antes de recargar.
+curl -I https://api.sysforge.local         -> Inspecciona cabeceras HTTP (200 OK vs 502 Bad Gateway).
+openssl x509 -noout -dates                 -> Consulta fechas de emisión y vencimiento del certificado SSL.
+certbot renew && systemctl reload nginx    -> Renueva certificados Let's Encrypt y aplica sin cortes.`,
+        },
+      },
+      {
+        heading: '11.2 Cadena de Certificados SSL/TLS y Renovación',
+        body: 'Un certificado TLS vincula un dominio (CN/SAN) a una clave pública firmada por una Autoridad Certificadora (CA). Cuando un certificado caduca (notAfter en el pasado), los navegadores y curl bloquean la conexión por seguridad. Tras ejecutar "certbot renew", siempre es obligatorio ejecutar "systemctl reload nginx" para que el proceso web cargue el nuevo archivo fullchain.pem en memoria.',
+      },
+    ],
+    checklist: [
+      'Ante un 502 Bad Gateway, comparar el puerto en proxy_pass contra los puertos reales en escucha (ss -tulnp / docker ps).',
+      'Ejecutar siempre nginx -t antes de recargar o reiniciar Nginx.',
+      'Ante alertas de certificado caducado, inspeccionar con openssl x509 -noout -dates, ejecutar certbot renew y recargar Nginx.',
+    ],
+  },
+  {
+    id: 'bloque-12-docker-cron',
+    number: 12,
+    title: 'Contenedores (Docker) y Automatización (Cron / Scripts)',
+    subtitle: 'Ciclo de vida de contenedores, lectura de logs, variables de entorno, tareas programadas crontab y permisos de ejecución.',
+    level: 'Nivel 2',
+    estimatedMin: 20,
+    sections: [
+      {
+        heading: '12.1 Diagnóstico de Contenedores Docker (Up, Exited, Restarting)',
+        body: 'Un contenedor en estado "Up" opera normalmente; "Exited" indica que se detuvo; "Restarting" (CrashLoop) suele deberse a una variable de entorno errónea (ej. DB_PORT=5433 en lugar de 5432) o a una dependencia caída (como PostgreSQL detenido). El comando "docker ps" solo muestra contenedores activos; usa "docker ps -a" para descubrir contenedores detenidos y "docker logs <nombre>" para leer la causa exacta.',
+        example: {
+          title: 'Triaje rápido de Docker y Cron en SRV-CORE',
+          code: `docker ps -a                               -> Lista TODOS los contenedores (incluidos Exited y Restarting).
+docker logs worker-facturas                -> Lee el error exacto del CrashLoop (ej. ECONNREFUSED :5433).
+docker restart worker-facturas             -> Reinicia el contenedor tras corregir variables de entorno.
+crontab -l                                 -> Muestra tareas programadas (min hora día mes día_sem comando).
+chmod +x /usr/local/bin/backup.sh          -> Soluciona exit 126 (Permission denied) en scripts de Cron.`,
+        },
+      },
+      {
+        heading: '12.2 Sintaxis Cron de 5 Campos y Permisos de Scripts',
+        body: 'Una línea crontab se compone de 5 campos de tiempo (minuto, hora, día del mes, mes, día de la semana) seguidos de la ruta absoluta del script. Ejemplo: "0 0 * * * /usr/local/bin/backup.sh" corre todos los días a las 00:00. Si el script pierde el bit de ejecución (permisos 644 en lugar de 755), cron falla silenciosamente con código de salida 126 (Permission denied).',
+      },
+    ],
+    checklist: [
+      'Usar docker ps -a y docker logs <contenedor> antes de reiniciar a ciegas.',
+      'Verificar que el puerto mapeado del contenedor (ej. 9000) también esté permitido en el firewall UFW.',
+      'Revisar crontab -l y confirmar que los scripts tengan permiso de ejecución (chmod +x) y exit=0.',
+    ],
+  },
+  {
+    id: 'bloque-13-routing-nat-vpn-sla',
+    number: 13,
+    title: 'Enrutamiento Estático, NAT, VPN Site-to-Site y Monitoreo (SLA)',
+    subtitle: 'Tablas de ruteo (ip route), Port Forwarding NAT, túneles WireGuard entre sedes, observabilidad y recuperación multi-causa.',
+    level: 'Nivel 2',
+    estimatedMin: 22,
+    sections: [
+      {
+        heading: '13.1 Rutas Estáticas, VPN Site-to-Site (wg0) y NAT / Port Forwarding',
+        body: 'Para comunicar dos sedes corporativas (Sede Central 192.168.10.0/24 ↔ Sucursal Norte 192.168.20.0/24) se requiere simultáneamente: 1) Túnel VPN cifrado activo (WireGuard wg0, puerto 51820/udp abierto en firewall) y 2) Ruta estática en la tabla de enrutamiento (192.168.20.0/24 vía wg0). Por otro lado, para exponer servicios internos a clientes de Internet se usa DNAT / Port Forwarding en el Router (ej. WAN :443/TCP → LAN 192.168.10.10:443).',
+        example: {
+          title: 'Diagnóstico de enrutamiento entre sedes y orden de recuperación ante crisis',
+          code: `ip route                                   -> Verifica si existe la ruta 192.168.20.0/24 dev wg0.
+tracert 192.168.20.10                      -> Confirma si el tráfico se detiene en el router 192.168.10.1.
+journalctl -u nginx                        -> Revisa logs específicos de una unidad systemd.
+
+# Orden lógico de recuperación en Crisis de Producción (Ticket 32):
+1. Espacio en disco (/var al 100%)  -> rm /var/log/app-rotated.log
+2. Base de datos (PostgreSQL)       -> systemctl start postgresql
+3. Contenedor de aplicación         -> docker start api-inventario
+4. Redundancia física (RAID-1)      -> Reemplazar /dev/sdb + completar Resync`,
+        },
+      },
+      {
+        heading: '13.2 Observabilidad, SLA e Incidentes Multi-Causa',
+        body: 'En entornos de producción los incidentes críticos rara vez tienen una sola causa aislada. Un ingeniero Senior utiliza paneles de telemetría (Telemetry Watch) para ver todas las alertas simultáneas (disco lleno, servicios caídos, SSL, contenedores, RAID, VPN) y prioriza la recuperación de abajo hacia arriba según dependencias: primero infraestructura base (almacenamiento y red), luego datos (BD), luego aplicaciones (Docker/Nginx) y finalmente redundancia (RAID/backups).',
+      },
+    ],
+    checklist: [
+      'Usar ip route y tracert para distinguir entre falta de ruta estática y túnel VPN caído.',
+      'Validar puerto 51820/udp en UFW cuando el túnel WireGuard (wg0) no logra conectar.',
+      'Cuando un servicio funciona en LAN pero no desde Internet, revisar el mapeo NAT / Port Forwarding del Router.',
+      'En caídas totales, seguir el orden de dependencias: Disco → Red/Firewall → BD → Contenedores/Web → RAID.',
+    ],
+  },
 ];
 
 export function chapterToMarkdown(chapter: ManualChapter): string {

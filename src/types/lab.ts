@@ -4,7 +4,8 @@ export type ModuleId =
   | 'topology'
   | 'terminal'
   | 'admin'
-  | 'tickets';
+  | 'tickets'
+  | 'chaos';
 
 export type NodeId =
   | 'router-gw'
@@ -65,6 +66,79 @@ export interface BackupArchive {
   date: string;
   sizeKb: number;
   configPayload: string;
+}
+
+// ==================== v3.0 ENTITIES ====================
+export interface NginxVhost {
+  id: string;
+  serverName: string;
+  listenPort: number;
+  proxyPass: string;
+  expectedUpstreamPort: number;
+  sslValid: boolean;
+  sslIssuedAt: string;
+  sslExpiresAt: string;
+  syntaxOk: boolean;
+  needsReload: boolean;
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  port: number;
+  status: 'Up' | 'Exited' | 'Restarting';
+  env: Record<string, string>;
+  logs: string[];
+}
+
+export interface StaticRoute {
+  id: string;
+  destination: string;
+  gateway: string;
+  iface: string;
+  metric: number;
+  enabled: boolean;
+  comment: string;
+}
+
+export interface NatRule {
+  id: string;
+  externalPort: number;
+  protocol: 'TCP' | 'UDP';
+  internalIp: string;
+  internalPort: number;
+  enabled: boolean;
+  comment: string;
+}
+
+export interface CronJob {
+  id: string;
+  schedule: string;
+  scriptPath: string;
+  permissions: string;
+  description: string;
+  lastExitCode: number;
+  lastOutput: string;
+}
+
+export type ChaosDifficulty = 'normal' | 'hard' | 'crisis';
+
+export interface ChaosScenario {
+  id: string;
+  difficulty: ChaosDifficulty;
+  title: string;
+  faultIds: string[];
+  symptoms: string[];
+  startedAt: number;
+  slaSeconds: number | null;
+}
+
+export interface ChaosStats {
+  totalSolved: number;
+  currentStreak: number;
+  bestStreak: number;
+  bestSlaSeconds: number | null;
 }
 
 export interface NicConfig {
@@ -207,6 +281,15 @@ export interface LabState {
   backups: BackupArchive[];
   appConfigJson: string;
   sshKeyPermissions: string;
+  // v3.0 State
+  nginxVhosts: NginxVhost[];
+  containers: DockerContainer[];
+  staticRoutes: StaticRoute[];
+  natRules: NatRule[];
+  vpnTunnelUp: boolean;
+  cronJobs: CronJob[];
+  activeChaos: ChaosScenario | null;
+  // Core
   adUsers: AdUser[];
   processes: SystemProcess[];
   eventLogs: EventLogEntry[];
@@ -250,4 +333,5 @@ export interface CompletedTicketRecord {
 export interface ProgressData {
   version: 1;
   completed: Record<string, CompletedTicketRecord>;
+  chaosStats?: ChaosStats;
 }

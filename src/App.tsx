@@ -1,16 +1,13 @@
 import React, { useState } from 'react';
 import {
   BookOpen,
-  CheckCircle2,
   Cpu,
   Flame,
   Network,
   ServerCog,
-  ShieldCheck,
   Terminal as TerminalIcon,
   Ticket,
   Wrench,
-  XCircle,
 } from 'lucide-react';
 import { LabProvider, getTechnicalRank, useLab } from './context/LabContext';
 import { ManualModule } from './components/ManualModule';
@@ -20,6 +17,7 @@ import { TerminalModule } from './components/TerminalModule';
 import { AdminConsoleModule } from './components/AdminConsoleModule';
 import { TicketCenterModule } from './components/TicketCenterModule';
 import { ChaosTelemetryModule } from './components/ChaosTelemetryModule';
+import { ActiveIncidentDrawer } from './components/ActiveIncidentDrawer';
 import { TICKETS } from './data/tickets';
 import type { ModuleId } from './types/lab';
 
@@ -35,18 +33,10 @@ const NAV_ITEMS: { id: ModuleId; label: string; short: string; icon: React.Compo
 
 const LabShell: React.FC = () => {
   const [activeModule, setActiveModule] = useState<ModuleId>('tickets');
-  const [quickToast, setQuickToast] = useState<{ ok: boolean; text: string } | null>(null);
-  const { state, progress, completeActiveTicket } = useLab();
+  const { progress } = useLab();
 
   const completedCount = Object.keys(progress.completed).length;
   const rank = getTechnicalRank(completedCount);
-  const activeTicket = TICKETS.find((t) => t.id === state.activeTicketId);
-
-  const handleQuickValidate = () => {
-    const res = completeActiveTicket();
-    setQuickToast({ ok: res.ok, text: res.details });
-    setTimeout(() => setQuickToast(null), 6000);
-  };
 
   return (
     <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col">
@@ -114,82 +104,9 @@ const LabShell: React.FC = () => {
           </div>
         </div>
 
-        {/* Banner de Ticket Activo (visible en todos los módulos) */}
-        {activeTicket && (
-          <div className="bg-purple-950/35 border-t border-purple-500/30">
-            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono font-bold text-purple-300 shrink-0">
-                  [{activeTicket.code}]
-                </span>
-                <span className="text-zinc-200 truncate font-medium">{activeTicket.title}</span>
-                <span className="hidden md:inline font-mono text-[11px] text-cyan-400 shrink-0">
-                  • {activeTicket.affectedHost}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                {activeModule !== 'tickets' && (
-                  <button
-                    onClick={() => setActiveModule('tickets')}
-                    className="px-2.5 py-1 rounded bg-[#09090b] border border-[#2d2642] text-zinc-300 hover:text-white text-[11px] font-medium cursor-pointer"
-                  >
-                    Ver Detalle
-                  </button>
-                )}
-                <button
-                  onClick={handleQuickValidate}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer transition"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Validar Ticket
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-        {/* Banner de Modo Caos Activo */}
-        {state.activeChaos && (
-          <div className="bg-rose-950/40 border-t border-rose-500/40">
-            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <Flame className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="font-mono font-bold text-rose-300 shrink-0">
-                  {state.activeChaos.title}
-                </span>
-                <span className="hidden md:inline text-zinc-300 truncate">
-                  — {state.activeChaos.symptoms.length} fallo(s) inyectado(s)
-                </span>
-              </div>
-              <button
-                onClick={() => setActiveModule('chaos')}
-                className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer transition"
-              >
-                Ir a Telemetry & Validar Caos
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Banner persistente + Ventana desplegable global del Incidente Activo (Tickets y Modo Caos) */}
+        <ActiveIncidentDrawer activeModule={activeModule} onNavigate={setActiveModule} />
       </header>
-
-      {/* Toast de validación rápida */}
-      {quickToast && (
-        <div className="max-w-[1600px] w-full mx-auto px-4 sm:px-6 pt-4">
-          <div
-            className={`p-3 rounded-xl border text-xs flex items-center gap-2.5 ${
-              quickToast.ok
-                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
-                : 'bg-rose-500/15 border-rose-500/50 text-rose-200'
-            }`}
-          >
-            {quickToast.ok ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            )}
-            <span>{quickToast.text}</span>
-          </div>
-        </div>
-      )}
 
       {/* Contenido Principal */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5">

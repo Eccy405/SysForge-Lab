@@ -150,3 +150,7 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
   - **Terminal Híbrida v3.0:** Agregados `docker ps [-a]`, `docker logs`, `docker start|restart|stop`, `nginx -t`, `certbot renew`, `openssl x509 -noout -dates`, `ip route`, `crontab -l`, `chmod +x`, `curl -I <url>` y `journalctl -u <servicio>`.
   - **Manual Técnico (13 Bloques + 47 Comandos en Bloque 8):** Agregados Bloques 11, 12 y 13 + 11 fichas nuevas en Bloque 8, todo exportable a `.md`.
   - **Centro de Tickets (32 Escenarios totales):** Agregados Tickets 23 al 32 (`INC-3001` a `INC-3010`) y rangos escalados hasta **Ingeniero DevOps** y **Principal Infrastructure Architect**.
+- [x] **Mejora UX v3.1 (Ventana Desplegable Global del Incidente Activo):**
+  - Creado `src/components/ActiveIncidentDrawer.tsx` e integrado en el encabezado persistente de `src/App.tsx`.
+  - Unifica el banner de los 32 tickets de campaña (borde púrpura) y el de **Modo Caos** (borde rojo con reloj SLA en vivo) en un encabezado clickeable (`Ver detalles ▾` / `Ocultar ▴`) con overlay fijo que no pierde el scroll actual.
+  - Incluye metadatos completos, síntomas, pistas opcionales ocultas por defecto, validación inline directa (`Validar Ticket` / `Validar Caos`), salto rápido a la pestaña de origen, cierre con tecla `Escape` y contracción automática al cambiar de pestaña.

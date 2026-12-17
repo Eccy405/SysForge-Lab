@@ -192,3 +192,7 @@ El estado completo del laboratorio vive en un store React centralizado (`src/con
     - Cambios de pestaña principal (`tab`) y subpestaña (`sub` en Admin, Talleres y Manual) registran entradas con `window.history.pushState(...)` y restauran exactamente el estado al recibir `window.addEventListener('popstate', ...)` (botones Atrás/Adelante del navegador).
     - Cambios menores en la bandeja de Tickets (acto, página, filtro de estado/prioridad, búsqueda, ticket seleccionado) usan `window.history.replaceState(...)` para no contaminar el historial pero conservar la vista exacta ante `F5` o al navegar de regreso desde otras consolas.
     - Respaldo automático en `sessionStorage` (`sysforge_lab_nav_v1`) para conservar la sección incluso al entrar a la raíz limpia.
+- [x] **Ajuste UX v4.1.1 (Manual TI y Diccionario de Comandos fijados al inicio):**
+  - En `src/App.tsx`, la pestaña `Manual TI (18 Bloques)` pasa a ser la primera pestaña fijada (`Pin`) del menú superior.
+  - En `src/components/ManualModule.tsx`, el **Bloque 08 — Diccionario Completo de Comandos** queda fijado en la primera posición del sidebar del Manual con insignia `Fijado`.
+  - En `src/utils/navigation.ts`, el estado inicial por defecto (`createDefaultNavState()`) apunta a `tab: 'manual'` y `manualSub: 'bloque-8-diccionario-comandos'`.

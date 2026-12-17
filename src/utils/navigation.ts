@@ -26,10 +26,10 @@ const VALID_ACTS: ActFilter[] = ['all', 'act1_3', 'act4', 'act5', 'act6', 'act7'
 
 export function createDefaultNavState(): NavState {
   return {
-    tab: 'tickets',
+    tab: 'manual',
     adminSub: 'ad',
     workshopSub: 'rj45',
-    manualSub: MANUAL_CHAPTERS[0].id,
+    manualSub: 'bloque-8-diccionario-comandos',
     ticketsView: {
       selectedId: TICKETS[0].id,
       actFilter: 'all',

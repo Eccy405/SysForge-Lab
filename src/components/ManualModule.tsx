@@ -8,6 +8,7 @@ import {
   FileText,
   Filter,
   HelpCircle,
+  Pin,
   Search,
   SlidersHorizontal,
   Square,
@@ -42,29 +43,35 @@ export const ManualModule: React.FC = () => {
   const [cmdCategory, setCmdCategory] = useState<'ALL' | '8.1' | '8.2' | '8.3'>('ALL');
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
 
-  const filteredChapters = MANUAL_CHAPTERS.filter((c) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    if (c.isCommandDictionary) {
+  const filteredChapters = useMemo(() => {
+    const matched = MANUAL_CHAPTERS.filter((c) => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      if (c.isCommandDictionary) {
+        return (
+          c.title.toLowerCase().includes(q) ||
+          c.subtitle.toLowerCase().includes(q) ||
+          COMMAND_DICTIONARY.some(
+            (cmd) =>
+              cmd.name.toLowerCase().includes(q) ||
+              cmd.purpose.toLowerCase().includes(q) ||
+              cmd.tags.some((t) => t.toLowerCase().includes(q))
+          )
+        );
+      }
       return (
         c.title.toLowerCase().includes(q) ||
         c.subtitle.toLowerCase().includes(q) ||
-        COMMAND_DICTIONARY.some(
-          (cmd) =>
-            cmd.name.toLowerCase().includes(q) ||
-            cmd.purpose.toLowerCase().includes(q) ||
-            cmd.tags.some((t) => t.toLowerCase().includes(q))
+        c.sections.some(
+          (s) => s.heading.toLowerCase().includes(q) || s.body.toLowerCase().includes(q)
         )
       );
-    }
-    return (
-      c.title.toLowerCase().includes(q) ||
-      c.subtitle.toLowerCase().includes(q) ||
-      c.sections.some(
-        (s) => s.heading.toLowerCase().includes(q) || s.body.toLowerCase().includes(q)
-      )
-    );
-  });
+    });
+    // Fijar el Bloque 8 (Diccionario de Comandos) siempre al inicio de la barra lateral
+    const pinned = matched.filter((c) => c.isCommandDictionary);
+    const rest = matched.filter((c) => !c.isCommandDictionary);
+    return [...pinned, ...rest];
+  }, [search]);
 
   const activeChapter =
     MANUAL_CHAPTERS.find((c) => c.id === activeId) ?? MANUAL_CHAPTERS[0];
@@ -137,11 +144,18 @@ export const ManualModule: React.FC = () => {
                 className={`text-left p-3 rounded-lg border transition cursor-pointer ${
                   isActive
                     ? 'bg-purple-600/15 border-purple-500/60 glow-purple'
+                    : ch.isCommandDictionary
+                    ? 'bg-[#161126] border-purple-500/35 hover:border-purple-400/60'
                     : 'bg-[#0d0b14] border-[#221d33] hover:border-purple-500/30'
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">
-                  <span className="font-mono text-[11px] text-purple-400 font-semibold">
+                  <span className="font-mono text-[11px] text-purple-400 font-semibold inline-flex items-center gap-1.5">
+                    {ch.isCommandDictionary && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-600/30 border border-purple-400/40 text-purple-200 text-[9px] uppercase">
+                        <Pin className="w-2.5 h-2.5" /> Fijado
+                      </span>
+                    )}
                     BLOQUE {String(ch.number).padStart(2, '0')}
                   </span>
                   <span
